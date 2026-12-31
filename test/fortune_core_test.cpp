@@ -181,14 +181,14 @@ void test_circle_vertex_and_snapshot_callback() {
     // Callback monotonicity regression on accepted rounding ties.
     double prev_y = 1e300;
     bool tie_mono = true;
-    auto tie_res = fortune::build(
-        {{435.0, -665e-6}, {-222.0, -893e-6}, {-769.0, -747e-6}},
-        [&](double sy, const std::vector<fortune::ArcSnapshot>&) {
-            if (sy > prev_y) {
-                tie_mono = false;
-            }
-            prev_y = sy;
-        });
+    const std::vector<geo::Point2> tie_pts = {
+        {435.0, -665e-6}, {-222.0, -893e-6}, {-769.0, -747e-6}};
+    auto tie_res = fortune::build(tie_pts, [&](double sy, const std::vector<fortune::ArcSnapshot>&) {
+        if (sy > prev_y) {
+            tie_mono = false;
+        }
+        prev_y = sy;
+    });
     check(tie_res.status == fortune::BuildResult::Status::Ok && tie_mono,
           "callback sweep_y monotonic on rounding tie");
 

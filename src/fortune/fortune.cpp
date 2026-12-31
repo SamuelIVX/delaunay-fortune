@@ -148,8 +148,7 @@ void link_face_cycles(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites
             const dcel::HalfEdgeId in_he = (u != -1) ? tw : h;
             const geo::Point2& s_left = (u != -1) ? sl : sr;
             const geo::Point2& dir = hedges[static_cast<std::size_t>(out_he)].ray_dir;
-            const geo::Point2& pv =
-                verts[static_cast<std::size_t>(diagram.origin(out_he))].pos;
+            const geo::Point2& pv = verts[static_cast<std::size_t>(diagram.origin(out_he))].pos;
             const geo::Point2 ahead{pv.x + dir.x, pv.y + dir.y};
             if (geo::orient2d(s_left, pv, ahead) == geo::Sign::Negative) {
                 const dcel::VertexId vid = diagram.origin(out_he);
@@ -191,7 +190,8 @@ void link_face_cycles(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites
                 // Incoming ray into `v`: if a finite edge on this face also ends at `v`, swap.
                 bool finite_ends_at_v = false;
                 for (dcel::HalfEdgeId other : list) {
-                    if (other != h && !diagram.half_edges()[static_cast<std::size_t>(other)].is_ray &&
+                    if (other != h &&
+                        !diagram.half_edges()[static_cast<std::size_t>(other)].is_ray &&
                         diagram.target(other) == v) {
                         finite_ends_at_v = true;
                         break;
