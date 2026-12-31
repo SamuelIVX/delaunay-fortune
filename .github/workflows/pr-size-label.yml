@@ -14,8 +14,11 @@ jobs:
     if: >-
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
+    outputs:
+      label: ${{ steps.size-label.outputs.label }}
     steps:
       - name: size-label
+        id: size-label
         uses: pascalgn/size-label-action@56b489b027932ec0cf60438a1a5f1a19c8fc71ff
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

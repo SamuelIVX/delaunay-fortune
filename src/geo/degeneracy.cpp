@@ -60,13 +60,19 @@ int sos_compare(int site_i, int site_j, const std::vector<Point2>& sites) {
     }
     const double xi = normalize_zero(sites[site_i].x);
     const double xj = normalize_zero(sites[site_j].x);
-    if (xi != xj) {
-        return xi < xj ? -1 : 1;
+    if (xi < xj) {
+        return -1;
+    }
+    if (xj < xi) {
+        return 1;
     }
     const double yi = normalize_zero(sites[site_i].y);
     const double yj = normalize_zero(sites[site_j].y);
-    if (yi != yj) {
-        return yi < yj ? -1 : 1;
+    if (yi < yj) {
+        return -1;
+    }
+    if (yj < yi) {
+        return 1;
     }
     return site_i < site_j ? -1 : 1;
 }

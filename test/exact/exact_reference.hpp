@@ -81,8 +81,8 @@ struct BigDecInt {
         r.d.resize(n, 0U);
         std::uint64_t carry = 0;
         for (std::size_t i = 0; i < n; ++i) {
-            const std::uint64_t s = carry + (i < a.d.size() ? a.d[i] : 0ULL) +
-                                    (i < b.d.size() ? b.d[i] : 0ULL);
+            const std::uint64_t s =
+                carry + (i < a.d.size() ? a.d[i] : 0ULL) + (i < b.d.size() ? b.d[i] : 0ULL);
             if (s >= kBase) {
                 r.d[i] = static_cast<std::uint32_t>(s - kBase);
                 carry = 1;

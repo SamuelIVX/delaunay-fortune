@@ -42,8 +42,7 @@ void test_orient2d_basic_and_collinear() {
 
     // Extreme finite scale near boundary.
     const double extreme = 1e75;
-    check(geo::orient2d({0, 0}, {extreme, 0}, {0, extreme}) == Sign::Positive,
-          "orient2d 1e75 pos");
+    check(geo::orient2d({0, 0}, {extreme, 0}, {0, extreme}) == Sign::Positive, "orient2d 1e75 pos");
     check(geo::orient2d({-extreme, -extreme}, {0, 0}, {extreme, extreme}) == Sign::Zero,
           "orient2d 1e75 collinear");
 
@@ -97,8 +96,7 @@ void test_escalation_paths() {
     // Far-from-zero resolves on Stage A fast path.
     check(geo::orient2d({0, 0}, {10, 0}, {0, 10}) == Sign::Positive, "fast path orient2d");
     auto s = geo::escalation_stats();
-    check(s.fast == 1 && s.adaptive == 0 && s.exact == 0,
-          "fastPathTakenWhenEstimateFarFromZero");
+    check(s.fast == 1 && s.adaptive == 0 && s.exact == 0, "fastPathTakenWhenEstimateFarFromZero");
 
     // Near-collinear perturbed input forces escalation past Stage A.
     geo::reset_escalation_stats();
@@ -114,9 +112,11 @@ void test_escalation_paths() {
     // Stage B degree-4 underflow regression: must escalate to Stage C and return Positive.
     const double s_val = std::ldexp(1.0, -232);
     const double u_val = std::ldexp(1.0, -284);
-    check(geo::incircle({s_val, s_val}, {s_val + 4.0 * u_val, s_val},
-                        {s_val, s_val + 4.0 * u_val}, {s_val + u_val, s_val + u_val}) ==
-              Sign::Positive,
+    const Point2 su_a{s_val, s_val};
+    const Point2 su_b{s_val + 4.0 * u_val, s_val};
+    const Point2 su_c{s_val, s_val + 4.0 * u_val};
+    const Point2 su_d{s_val + u_val, s_val + u_val};
+    check(geo::incircle(su_a, su_b, su_c, su_d) == Sign::Positive,
           "incircle degree-4 underflow escalates to Stage C");
 
     // Subnormal coordinate input hits exact Stage C cleanly.
@@ -184,8 +184,7 @@ void test_coincident_and_signed_zero() {
     check(geo::orient2d({1, 2}, {3, 4}, {3, 4}) == Sign::Zero, "orient2d repeated bc");
     check(geo::orient2d({-0.0, 0.0}, {0.0, -0.0}, {1.0, 1.0}) == Sign::Zero,
           "orient2d signed zero");
-    check(geo::incircle({1, 2}, {1, 2}, {3, 4}, {5, 6}) == Sign::Zero,
-          "incircle repeated ab");
+    check(geo::incircle({1, 2}, {1, 2}, {3, 4}, {5, 6}) == Sign::Zero, "incircle repeated ab");
 
     Point2 pz{+0.0, +0.0};
     Point2 nz{-0.0, -0.0};
@@ -203,8 +202,7 @@ void test_fast_only_toggle() {
     const double sub = std::numeric_limits<double>::denorm_min();
     (void)geo::orient2d({0.0, 0.0}, {1.0, 0.0}, {2.0, sub});
     auto s_fast = geo::escalation_stats();
-    check(s_fast.fast == 1 && s_fast.adaptive == 0 && s_fast.exact == 0,
-          "fastOnlySkipsEscalation");
+    check(s_fast.fast == 1 && s_fast.adaptive == 0 && s_fast.exact == 0, "fastOnlySkipsEscalation");
 
     // Restoring false re-enables exact escalation.
     geo::set_fast_only(false);

@@ -580,7 +580,8 @@ double exact_ratio_to_double(const Dyadic& num, const Dyadic& den) {
     b.neg = false;
 
     const int diff_exp = num.exp - den.exp;
-    const int approx_log2 = static_cast<int>(a.bit_length()) - static_cast<int>(b.bit_length()) + diff_exp;
+    const int approx_log2 =
+        static_cast<int>(a.bit_length()) - static_cast<int>(b.bit_length()) + diff_exp;
 
     if (approx_log2 > 1025) {
         return std::numeric_limits<double>::infinity() * (neg ? -1.0 : 1.0);
@@ -590,7 +591,7 @@ double exact_ratio_to_double(const Dyadic& num, const Dyadic& den) {
     }
 
     // Determine target exponent so that |q| * 2^target_exp is at full double precision.
-    // We want 54 bits of quotient precision (53 significand + 1 guard), clamped to subnormal exp -1074.
+    // We want 54 bits of quotient precision (53 significand + 1 guard), clamped to -1074.
     int shift = 54 - approx_log2;
     const int target_exp = -shift;
     int total_shift = diff_exp - target_exp;
@@ -883,8 +884,8 @@ Sign incircle(const Point2& a, const Point2& b, const Point2& c, const Point2& d
         const auto lb = sq_sum(bdx1, bdx0, bdy1, bdy0);
         const auto lc = sq_sum(cdx1, cdx0, cdy1, cdy0);
 
-        const auto total = expansion_sum(expansion_sum(mul_exp(la, bc), mul_exp(lb, ca)),
-                                         mul_exp(lc, ab));
+        const auto total =
+            expansion_sum(expansion_sum(mul_exp(la, bc), mul_exp(lb, ca)), mul_exp(lc, ab));
         if (all_finite(total)) {
             const double est = expansion_estimate(total);
             // Never return Sign::Zero from Stage B on possible degree-4 underflow:

@@ -18,13 +18,9 @@ struct Point2 {
     double y = 0.0;
 
     /// Exact numeric equality with signed-zero normalization (-0.0 == +0.0), matching dedup.
-    bool operator==(const Point2& other) const {
-        return x == other.x && y == other.y;
-    }
+    bool operator==(const Point2& other) const { return x == other.x && y == other.y; }
 
-    bool operator!=(const Point2& other) const {
-        return !(*this == other);
-    }
+    bool operator!=(const Point2& other) const { return !(*this == other); }
 };
 
 /// Predicate sign result. Callers branch on sign only, never on raw determinant magnitude.

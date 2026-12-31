@@ -6,3 +6,4 @@ ColumnLimit: 100
 AllowShortFunctionsOnASingleLine: Inline
 PointerAlignment: Left
 SortIncludes: true
+SpacesBeforeTrailingComments: 2
