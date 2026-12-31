@@ -34,21 +34,29 @@ campaign.
    `geo::orient2d` + below-sweepline check).
 
 ## Requirements
-1. WHEN an arc is removed by a circle event, THE SYSTEM SHALL invalidate every other pending circle
-   event referencing that arc via the arc-generation handle.
+1. WHEN an arc is removed by a circle event **or** a surviving arc's adjacent `(left, middle, right)`
+   triple changes (including when a site event splits an arc adjacent to a pending circle event's
+   middle arc), THE SYSTEM SHALL invalidate that arc's old pending circle event via the
+   arc-generation handle (or event-level invalidation) and recompute it under spec-04 R9.
 2. WHEN a popped circle event's `arc_generation` does not match the arc's current generation (or
    the arc no longer exists), THE SYSTEM SHALL discard it as stale and record no Voronoi vertex.
-3. WHEN four or more sites are exactly cocircular (`geo::incircle == 0`), THE SYSTEM SHALL emit a
-   triangulation consistent with the oracle by applying `geo::degeneracy::sos_compare`.
+3. WHEN four or more sites are exactly cocircular (`geo::incircle == 0`), THE SYSTEM SHALL break
+   the tie using the shared `geo::degeneracy::sos_compare` (spec 01) and emit a zero-length
+   degenerate Voronoi dual edge separating the two faces across each selected diagonal, so
+   `dcel::to_triangulation::dual_edges` produces the exact same edge set as the oracle (OC-3).
 4. WHEN three or more sites are collinear (`geo::orient2d == 0`), THE SYSTEM SHALL handle them
-   without dividing by zero, and WHEN all sites are collinear THE SYSTEM SHALL report "no
-   triangulation exists" consistently with the oracle.
+   without dividing by zero, and WHEN all sites are collinear THE SYSTEM SHALL return
+   `BuildResult::Status::AllCollinear` (declared in spec 04's `fortune.hpp`) consistently with the
+   oracle.
 5. WHEN duplicate input sites are present, THE SYSTEM SHALL deduplicate them via
-   `geo::degeneracy::dedup` before the sweep and report the removed count matching the oracle.
+   `geo::degeneracy::dedup` before the sweep and report `BuildResult::duplicates_removed` matching
+   the oracle.
 6. WHEN two or more sites share the maximal `y` (topmost ties), THE SYSTEM SHALL construct a flat
    initial beach line with vertical breakpoints rather than assuming a single arc above the site.
-7. WHEN a site event's `y` equals a pending event's `y`, THE SYSTEM SHALL break the tie by `x`
-   deterministically so event ordering is total and reproducible.
+7. WHEN two events share the exact same `y` and `x` (including distinct circle events with the same
+   lowest point), THE SYSTEM SHALL break the tie deterministically using a stable final key
+   (`Event::Kind`: `Site` before `Circle`, then monotonic insertion sequence / `EventId`) so event
+   ordering is a strict total order reproducible across runs.
 8. WHEN the first site event is processed (empty beach line), THE SYSTEM SHALL create the initial
    single arc without attempting a left/right neighbor lookup.
 9. WHEN the full degeneracy matrix runs (square grid, hex grid, cocircular ring, concentric rings,
@@ -85,9 +93,16 @@ bool is_stale(const Event& e, const BeachLine& bl);
 ```
 
 Key mechanisms:
-- **Lazy deletion:** bump generation on removal; skip stale popped events without heap decrease-key.
-- **Shared tie-break:** import `geo::degeneracy::{dedup, sos_compare}` from spec 01 so Fortune's
-  and Bowyer–Watson agree on every cocircular/duplicate case by construction.
+- **Lazy deletion:** bump `generation` (or mark event invalidated) whenever an arc is removed **or**
+  its adjacent `(left, middle, right)` triple changes (including splits of a neighboring arc during
+  a site event), then recompute pending circle events for affected surviving arcs. Skip stale popped
+  events without heap decrease-key.
+- **Shared tie-break & cocircular diagonals:** import `geo::degeneracy::{dedup, sos_compare}` from
+  spec 01 so Fortune's and Bowyer–Watson agree on every cocircular/duplicate case by construction.
+  For cocircular polygons sharing one Voronoi vertex, emit zero-length degenerate dual edges for
+  the SoS-selected diagonals so `dual_edges` matches the oracle edge-for-edge (OC-3).
+- **Result metadata:** populate `BuildResult::duplicates_removed` and `BuildResult::status`
+  (`Ok`, `TooFewPoints`, `AllCollinear`) declared in spec 04's `src/fortune/fortune.hpp`.
 - **Initial front:** handle empty beach line and multiple equal-topmost-`y` sites explicitly.
 
 ## Current State

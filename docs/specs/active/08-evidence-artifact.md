@@ -31,7 +31,10 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
 ## Requirements
 1. WHEN the fuzz campaign runs `>= 5,000,000` inputs (uniform, clustered, grid-snapped,
    cocircular-perturbed, collinear-perturbed), THE SYSTEM SHALL report zero triangulation mismatches
-   between post-clip Fortune's dual and the oracle (OC-3).
+   between Fortune's dual (verified pre-clip and post-clip using spec 06's vertex-enclosing
+   `bounding_box(sites, diagram)`) and the oracle (OC-3). Cocircular inputs use the shared
+   `geo::degeneracy::sos_compare` tie-break and zero-length degenerate dual edges (spec 05) so both
+   sides produce the exact same triangulation edge set.
 2. WHEN a mismatch is found, THE SYSTEM SHALL persist the exact failing input (seed + points) to
    `reports/failures/` for replay and fail the campaign.
 3. WHEN the degeneracy matrix runs, THE SYSTEM SHALL execute square grid, hex grid, single
@@ -40,8 +43,10 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
 4. WHEN the performance study runs, THE SYSTEM SHALL time Fortune's and the oracle over
    `n in {10, 100, 1k, 10k, 100k, 1M}` (oracle capped where impractical) on uniform and clustered
    distributions, `>= 5` trials each, reporting median, p05, and p95.
-5. WHEN timing data is fit, THE SYSTEM SHALL report Fortune's empirical growth consistent with
-   `O(n log n)` and the oracle's consistent with `O(n²)` on clustered input.
+5. WHEN timing data is fit, THE SYSTEM SHALL report the actual measured log-log slope and
+   `t/(n log n)` ratio for Fortune's and the oracle; if measured slopes diverge from expected
+   `O(n log n)` / `O(n²)` trends, THE SYSTEM SHALL mark the fit as **inconclusive** or **failed**
+   rather than forcing a claim of consistency.
 6. WHEN `--robust` vs `--fast` runs, THE SYSTEM SHALL use spec 01's `geo::set_fast_only(bool)`
    toggle to exhibit at least one concrete input where plain-`double` predicates fail (mismatch,
    crash, or invalid output) and adaptive predicates match the oracle.
@@ -51,8 +56,9 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
    identically.
 9. WHEN run in CI, THE SYSTEM SHALL support a reduced count flag (e.g. `100k`) so it fits CI time
    budgets while keeping `5M` as the documented full target.
-10. WHEN peak memory is measured during the largest Fortune's run, THE SYSTEM SHALL report it to
-    substantiate `O(n)` working memory.
+10. WHEN memory is measured, THE SYSTEM SHALL record peak RSS deltas across multiple input sizes
+    (accounting for process baseline / isolated subprocess runs) and report the observed scaling
+    honestly without presenting a single measurement as an asymptotic `O(n)` proof.
 
 ## Failure Modes & Edge Cases
 1. WHEN `reports/failures/` does not exist during a mismatch, THE SYSTEM SHALL create the directory

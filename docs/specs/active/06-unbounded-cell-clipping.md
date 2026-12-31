@@ -26,14 +26,20 @@ whose boundary cells are closed along the box.
 3. No `is_ray` half-edge remains unresolved (null target) after `clip_to_box`.
 
 ## Requirements
-1. WHEN clipping is invoked, THE SYSTEM SHALL clip to an axis-aligned box equal to the sites'
-   bounding box expanded by at least 10% of the larger dimension (and a minimum absolute margin).
-2. WHEN an `is_ray` half-edge crosses the box boundary, THE SYSTEM SHALL compute the ray/box
-   intersection, create a boundary vertex, and set it as the ray's target.
-3. WHEN a finite Voronoi edge has an endpoint outside the box, THE SYSTEM SHALL clip it to the box
-   using Liang–Barsky and replace the exterior endpoint with the intersection vertex.
-4. WHEN a Voronoi edge lies entirely outside the box, THE SYSTEM SHALL remove it without corrupting
-   incident cells' remaining boundaries.
+1. WHEN `bounding_box(sites, diagram, frac, min_abs)` is invoked, THE SYSTEM SHALL enclose all
+   input sites **and** all finite Voronoi vertices / ray origins from `diagram`, expanded by at
+   least 10% of the larger dimension (and `min_abs = 1.0`), so no finite Voronoi vertex or ray
+   origin lies outside the box (including near-collinear cases like `(0,0),(2,0),(1,0.001)`).
+2. WHEN an `is_ray` half-edge crosses the box boundary, THE SYSTEM SHALL intersect using its stored
+   `HalfEdge::ray_dir` (spec 03), create a boundary vertex, and set it as the ray's target.
+3. WHEN a finite Voronoi edge has an endpoint outside a caller-supplied tight box, THE SYSTEM SHALL
+   clip it to the box using Liang–Barsky and replace the exterior endpoint with the intersection
+   vertex.
+4. WHEN a Voronoi edge lies entirely outside a caller-supplied tight box, THE SYSTEM SHALL remove it
+   from the clipped geometric boundary without corrupting incident cells' remaining boundaries.
+   (When using `bounding_box(sites, diagram)` from R1, every finite vertex and ray origin sits
+   strictly inside the box so no dual edge is discarded and OC-3 holds post-clip as well as
+   pre-clip.)
 5. WHEN a cell's boundary exits one box edge and re-enters on another, THE SYSTEM SHALL insert the
    intervening box corner vertices to close the cell boundary.
 6. WHEN clipping completes, THE SYSTEM SHALL pass `dcel::validate::check` including Euler's formula
@@ -70,7 +76,9 @@ namespace fortune::clip {
 
 struct Box { double xmin, ymin, xmax, ymax; };
 
-Box bounding_box(const std::vector<geo::Point2>& sites, double frac = 0.10, double min_abs = 1.0);
+Box bounding_box(const std::vector<geo::Point2>& sites,
+                 const dcel::Dcel& diagram,
+                 double frac = 0.10, double min_abs = 1.0);
 
 std::optional<geo::Point2> ray_box_intersection(const geo::Point2& origin,
                                                  const geo::Point2& dir, const Box&);

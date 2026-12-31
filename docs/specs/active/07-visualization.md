@@ -27,14 +27,16 @@ and circle events). Serves as both the shareable visual artifact and a debugging
 3. Coordinate transforms preserve aspect ratio without clipping drawn content.
 
 ## Requirements
-1. WHEN `render_voronoi(dcel, opts)` is called on a clipped diagram, THE SYSTEM SHALL emit valid SVG
-   drawing every finite Voronoi edge, every site, and the bounding box.
+1. WHEN `render_voronoi(dcel, sites, opts)` is called on a clipped diagram and its site coordinates,
+   THE SYSTEM SHALL emit valid SVG drawing every finite Voronoi edge, every site, and the bounding
+   box.
 2. WHEN `render_delaunay(triangulation, opts)` is called, THE SYSTEM SHALL draw every Delaunay edge
    and site as SVG.
 3. WHEN both layers are requested, THE SYSTEM SHALL overlay Voronoi and Delaunay in visually
    distinct styles so duality is legible.
-4. WHEN a beach-line snapshot at `sweep_y` is supplied, THE SYSTEM SHALL draw the parabolic arcs and
-   sweepline as a debug overlay.
+4. WHEN `opts.beachline` (a `BeachLine::snapshot(sweep_y)`) and `opts.beachline_y` are supplied,
+   THE SYSTEM SHALL draw the parabolic arcs and sweepline as a debug overlay (without attempting to
+   reconstruct arcs from the clipped DCEL).
 5. WHEN circle-event and site-event points are supplied, THE SYSTEM SHALL mark them distinctly.
 6. WHEN `tools/render_main` is run with a sites file and output path, THE SYSTEM SHALL write the
    image and exit `0`; on malformed input it SHALL print a diagnostic and exit non-zero.
@@ -43,8 +45,11 @@ and circle events). Serves as both the shareable visual artifact and a debugging
 8. WHEN coordinates map to image space, THE SYSTEM SHALL preserve aspect ratio and fit the bounding
    box within the canvas with configurable padding.
 9. WHEN run twice with identical inputs/options, THE SYSTEM SHALL emit byte-for-byte identical SVG.
-10. WHEN Voronoi and Delaunay layers are overlaid from the same input, THE SYSTEM SHALL satisfy the
-    duality invariant (each Delaunay edge crosses its dual Voronoi edge).
+10. WHEN Voronoi and Delaunay layers are overlaid from the same input, THE SYSTEM SHALL satisfy
+    dual adjacency (each Delaunay edge corresponds to a Voronoi edge separating its two endpoint
+    sites). Geometric crossing is required only for bounded interior edges whose dual vertices lie on
+    opposite sides of the Delaunay segment — hull rays on obtuse triangles (e.g.
+    `(0,0),(2,0),(1,0.1)`) extend outward without crossing the Delaunay edge.
 
 ## Failure Modes & Edge Cases
 1. WHEN `tools/render_main` receives a missing file, unreadable path, non-numeric coordinate, or
@@ -69,12 +74,15 @@ namespace viz {
 struct RenderOpts {
     int    width = 1000, height = 1000, padding = 20;
     bool   draw_voronoi = true, draw_delaunay = false, draw_sites = true, draw_box = true;
-    std::optional<double>           beachline_y;
-    const std::vector<geo::Point2>* circle_events = nullptr;
-    const std::vector<geo::Point2>* site_events   = nullptr;
+    std::optional<double>                      beachline_y;
+    const std::vector<fortune::ArcSnapshot>*   beachline     = nullptr;
+    const std::vector<geo::Point2>*            circle_events = nullptr;
+    const std::vector<geo::Point2>*            site_events   = nullptr;
 };
 
-std::string render_voronoi (const dcel::Dcel& clipped, const RenderOpts&);
+std::string render_voronoi (const dcel::Dcel& clipped,
+                            const std::vector<geo::Point2>& sites,
+                            const RenderOpts&);
 std::string render_delaunay(const oracle::Triangulation&, const RenderOpts&);
 std::string render_overlay (const dcel::Dcel& clipped,
                             const oracle::Triangulation& dual, const RenderOpts&);

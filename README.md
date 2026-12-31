@@ -87,23 +87,23 @@ Consumers must import the frozen seam and never fork or redefine it.
 
 | Seam | Owner | Consumers | Contract |
 |---|---|---|---|
-| `geo::Point2`, `geo::Sign` | `01-geometric-predicates.md` | `02`–`08` | POD `Point2{x, y}` with exact bitwise `operator==`; `Sign` in `{-1, 0, +1}`. Callers branch on sign only. |
-| `geo::orient2d`, `geo::incircle`, `geo::circumcenter` | `01-geometric-predicates.md` | `02`, `04`, `05`, `06`, `08` | Adaptive 3-stage precision (fast `double` → expansions → exact); `circumcenter` returns `std::nullopt` on collinear input. |
+| `geo::Point2`, `geo::Sign` | `01-geometric-predicates.md` | `02`–`08` | POD `Point2{x, y}` with explicit C++17 `operator==` (signed zeros normalized: `-0.0 == +0.0`); `Sign` in `{-1, 0, +1}`. Callers branch on sign only. |
+| `geo::orient2d`, `geo::incircle`, `geo::circumcenter` | `01-geometric-predicates.md` | `02`, `04`, `05`, `06`, `08` | Adaptive 3-stage precision (fast `double` → expansions → exact); `circumcenter` returns `std::nullopt` on collinear input **or** non-finite `double` overflow. |
 | `geo::set_fast_only(bool)`, `geo::fast_only()` | `01-geometric-predicates.md` | `08` | Thread-local predicate-mode toggle (default `false`). When `true`, returns Stage A plain-`double` estimate directly so spec 08 R6 can demonstrate robust-vs-fast divergence without forking predicate code. |
-| `geo::degeneracy::dedup`, `geo::degeneracy::sos_compare` | `01-geometric-predicates.md` | `02`, `05` | Single source of truth for exact-duplicate removal (first-occurrence order) and deterministic Simulation-of-Simplicity tie-breaking. |
+| `geo::degeneracy::dedup`, `geo::degeneracy::sos_compare` | `01-geometric-predicates.md` | `02`, `05` | Single source of truth for duplicate removal (signed zeros normalized, first-occurrence order) and deterministic Simulation-of-Simplicity tie-breaking. |
 | `oracle::Triangulation`, `oracle::checks::*` | `02-bowyer-watson-oracle.md` | `03`, `04`, `05`, `06`, `07`, `08` | Canonical comparison format (`edge_set()` of normalized `(min, max)` undirected index pairs) and validators (`delaunay_empty_circumcircles`, `euler_holds`, `same_triangulation`). |
-| `dcel::Dcel`, `is_ray` / null-target convention, `dcel::validate::check` | `03-dcel-half-edge.md` | `04`, `05`, `06`, `07`, `08` | Index-based handles (`-1` == none). Unbounded rays use `target == -1` and `is_ray == true`. Frozen API — spec 06 calls existing mutation methods only. |
-| `dcel::to_triangulation::dual_edges` | `03-dcel-half-edge.md` | `04`, `05`, `06`, `08` | Dualizes every Voronoi edge with **both** incident faces defined (bounded segments AND unbounded rays) into `oracle::Triangulation::edge_set()` format. |
-| `fortune::Arc`, `ArcId`, `EventId`, `Event::arc_generation` | `04-fortune-sweepline-core.md` | `05` | Declared and frozen in `src/fortune/arc.hpp`. Spec 05 adds runtime lazy-invalidation usage without reshaping structs. |
-| `fortune::BeachLine::snapshot(double sweep_y)` | `04-fortune-sweepline-core.md` | `07` | Const, non-mutating view of live arcs and their `[x_left, x_right]` intervals at `sweep_y`. |
+| `dcel::Dcel`, `is_ray` / `ray_dir` convention, `dcel::validate::check` | `03-dcel-half-edge.md` | `04`, `05`, `06`, `07`, `08` | Index-based handles (`-1` == none). Unbounded rays use `target == -1`, `is_ray == true`, and outward `ray_dir`. Frozen API — spec 06 calls existing mutation methods only. |
+| `dcel::to_triangulation::dual_edges` | `03-dcel-half-edge.md` | `04`, `05`, `06`, `08` | Dualizes every Voronoi edge with **both** incident faces defined (bounded segments, unbounded rays, and zero-length degenerate diagonal edges) into `oracle::Triangulation::edge_set()` format. |
+| `fortune::Arc`, `ArcId`, `EventId`, `Event::arc_generation`, `fortune::BuildResult` | `04-fortune-sweepline-core.md` | `05` | Declared and frozen in `src/fortune/arc.hpp` and `src/fortune/fortune.hpp`. `BuildResult` includes `diagram`, `duplicates_removed`, and `status` (`Ok`, `TooFewPoints`, `AllCollinear`). |
+| `fortune::BeachLine::snapshot(double sweep_y)` | `04-fortune-sweepline-core.md` | `07` | Const, non-mutating view of live arcs and their `[x_left, x_right]` intervals at `sweep_y`, passed into `viz::RenderOpts::beachline`. |
 | `test/differential_test.cpp` | `05-degeneracy-and-circle-event-invalidation.md` | `08` | Reusable Fortune-vs-oracle differential harness driven at scale by spec 08's fuzz campaign. |
-| `fortune::clip::Box`, `fortune::clip::clip_to_box` | `06-unbounded-cell-clipping.md` | `07`, `08` | Strict post-pass bounding-box clip leaving the Delaunay dual invariant. |
+| `fortune::clip::Box`, `fortune::clip::bounding_box`, `fortune::clip::clip_to_box` | `06-unbounded-cell-clipping.md` | `07`, `08` | Strict post-pass bounding-box clip enclosing sites **and** finite Voronoi vertices/ray origins; consumes `HalfEdge::ray_dir`. |
 
 ## Set-Level Oracle Contracts
 
 1. **OC-1 — Exact Predicate Oracle (Spec 01):** `geo::orient2d` and `geo::incircle` must match the sign of the independent test-only `BigRational` reference (`test/exact/exact_reference.hpp`) on 100% of inputs across 1,000,000 mixed uniform and near-degenerate tests (zero mismatches). The exact reference is never linked into the shipping library.
 2. **OC-2 — Bowyer–Watson Delaunay Oracle (Spec 02):** `oracle::triangulate` must satisfy global empty circumcircles (`incircle <= 0` for every `(triangle, site)` pair) and Euler's formula `V − E + F = 2` on random and degenerate inputs, using `geo::degeneracy::{dedup, sos_compare}`.
-3. **OC-3 — Differential Equivalence Oracle (Specs 03–06, 08):** For any non-all-collinear input with `n >= 3` deduplicated sites, `dcel::to_triangulation::dual_edges(fortune_dcel)` (both pre-clip and post-clip) must satisfy `oracle::checks::same_triangulation` against `oracle::triangulate(sites)` — identical unordered undirected edge set.
+3. **OC-3 — Differential Equivalence Oracle (Specs 03–06, 08):** For any non-all-collinear input with `n >= 3` deduplicated sites, `dcel::to_triangulation::dual_edges(fortune_dcel)` (pre-clip, and post-clip on a vertex-enclosing box that retains all finite Voronoi vertices and ray origins) must satisfy `oracle::checks::same_triangulation` against `oracle::triangulate(sites)` — identical unordered undirected edge set. On cocircular sites, both algorithms apply the shared `geo::degeneracy::sos_compare` rule and Fortune's emits a zero-length degenerate dual edge for the selected diagonal so `dual_edges` matches the oracle exactly.
 
 ## Total time estimate
 

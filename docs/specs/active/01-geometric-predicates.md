@@ -40,7 +40,7 @@ full-precision cost only on near-degenerate inputs.
    or floating-point cancellation.
 2. Callers receive only `geo::Sign` (`Negative`, `Zero`, `Positive`) — raw determinant magnitudes
    must never be exposed through the public API.
-3. `geo::Point2::operator==` must perform exact bitwise equality (never epsilon equality).
+3. `geo::Point2::operator==` must use exact numeric equality with signed-zero normalization (`-0.0 == +0.0`), matching `geo::degeneracy::dedup` (never epsilon equality).
 4. `geo::degeneracy::sos_compare` must define a strict weak / total deterministic order on site
    indices for any fixed input vector.
 5. Compilation must disable fused multiply-add contraction (`-ffp-contract=off`) so Shewchuk's
@@ -68,8 +68,11 @@ full-precision cost only on near-degenerate inputs.
 6. WHEN `circumcenter(a, b, c)` is called on three non-collinear sites, THE SYSTEM SHALL return the
    center `(x, y)` of their circumcircle such that the three squared distances to the returned point
    differ by no more than `1e-9` relative to the mean squared radius.
-7. WHEN `circumcenter(a, b, c)` is called on collinear sites (`orient2d(a,b,c) == 0`), THE SYSTEM
-   SHALL report failure via a `std::optional<Point2>` empty result rather than dividing by zero.
+7. WHEN `circumcenter(a, b, c)` is called on collinear sites (`orient2d(a,b,c) == 0`) OR when the
+   mathematically correct center exceeds finite `double` range (`!std::isfinite(cx) || !std::isfinite(cy)`),
+   THE SYSTEM SHALL report failure via a `std::optional<Point2>` empty result rather than dividing
+   by zero or returning `inf`/`NaN`. Callers (specs 04/05) must treat `std::nullopt` by skipping
+   circle-event scheduling for that triple.
 8. WHEN a predicate is called with two or more coincident argument points, THE SYSTEM SHALL still
    return a well-defined sign (`orient2d` with a repeated point returns `0`) and SHALL NOT read
    uninitialized memory or produce `NaN`.
@@ -77,9 +80,10 @@ full-precision cost only on near-degenerate inputs.
    SHALL resolve at least 99% of calls on the `double` fast path, measured by an escalation counter.
 10. WHEN the predicate implementation is compiled, THE SYSTEM SHALL build with `-O2 -ffp-contract=off`
     (fused multiply-add disabled) enforced in `CMakeLists.txt`.
-11. WHEN `geo::degeneracy::dedup(sites, removed_out)` is called, THE SYSTEM SHALL return the sites
-    with exact-duplicate points removed (bitwise `Point2` equality), preserving first-occurrence
-    order, and SHALL set `removed_out` to the number removed.
+11. WHEN `geo::degeneracy::dedup(sites, removed_out)` is called, THE SYSTEM SHALL normalize signed
+    zeros (`-0.0` to `+0.0`) and return the sites with exact-duplicate points removed (matching
+    `Point2::operator==`), preserving first-occurrence order, and SHALL set `removed_out` to the
+    number removed.
 12. WHEN `geo::degeneracy::sos_compare(i, j, sites)` is called, THE SYSTEM SHALL impose a total,
     deterministic Simulation-of-Simplicity order on site indices used to break `orient2d`/`incircle`
     sign ties.
@@ -89,13 +93,14 @@ full-precision cost only on near-degenerate inputs.
     demonstration without duplicating predicate code.
 
 ## Failure Modes & Edge Cases
-1. WHEN `circumcenter(a, b, c)` receives collinear or coincident points (`orient2d == 0`), THE SYSTEM
+1. WHEN `circumcenter(a, b, c)` receives collinear/coincident points (`orient2d == 0`) or near-collinear
+   points whose center overflows finite `double` (e.g. `(0,0), (1,0), (2, 2^-1074)`), THE SYSTEM
    SHALL return `std::nullopt` with no division by zero, `inf`, or `NaN`.
 2. WHEN `dedup` receives an empty vector or a single point, THE SYSTEM SHALL return it unchanged
    with `removed_out = 0`.
-3. WHEN `dedup` encounters `-0.0` vs `+0.0`, THE SYSTEM SHALL treat them consistently with C++
-   `double` equality (or normalize `-0.0` to `+0.0` before comparison — specify explicitly in
-   implementation and test it so hash/equality never disagree).
+3. WHEN `dedup` or `Point2::operator==` encounters `-0.0` vs `+0.0`, THE SYSTEM SHALL normalize
+   signed zeros (`-0.0` → `+0.0`) before comparing/hashing so geometrically coincident points are
+   always treated as duplicates and hash/equality never disagree.
 4. WHEN `orient2d` or `incircle` receives extreme finite coordinates (e.g. `1e150`) or subnormal
    deltas, THE SYSTEM SHALL escalate safely without overflowing the Stage A error bound into `NaN`
    or silently taking the wrong sign.
@@ -117,10 +122,13 @@ full-precision cost only on near-degenerate inputs.
 ```cpp
 namespace geo {
 
-struct Point2 {                 // shared value type, POD, trivially copyable
+struct Point2 {                 // shared value type, POD, trivially copyable (C++17)
     double x = 0.0;
     double y = 0.0;
-    friend bool operator==(const Point2&, const Point2&) = default;  // exact bitwise equality
+    bool operator==(const Point2& o) const {
+        return x == o.x && y == o.y;   // IEEE-754: -0.0 == +0.0; matches dedup normalization
+    }
+    bool operator!=(const Point2& o) const { return !(*this == o); }
 };
 
 // Sign results are -1, 0, +1. Never returns the raw determinant to callers —

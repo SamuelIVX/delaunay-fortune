@@ -38,7 +38,8 @@ site events and circle events. Output is emitted incrementally into the spec-03 
 
 ## Requirements
 1. WHEN `build(sites)` is called on `n` random general-position sites, THE SYSTEM SHALL process
-   exactly `n` site events and at most `2n − 5` circle events, producing a Voronoi DCEL.
+   exactly `n` site events and at most `max(0, 2n − 5)` circle events (`0` for `n <= 2`, at most
+   `2n − 5` for `n >= 3`), producing a Voronoi DCEL.
 2. WHEN a site event fires, THE SYSTEM SHALL locate the arc vertically above the site in `O(log n)`,
    split it into three `(old, new, old)`, and create a dangling Voronoi edge between the split arcs.
 3. WHEN a circle event fires, THE SYSTEM SHALL remove the middle arc, record a Voronoi vertex at the
@@ -74,8 +75,8 @@ site events and circle events. Output is emitted incrementally into the spec-03 
    zero.
 3. WHEN `EventQueue::pop()` is called on an empty queue, THE SYSTEM SHALL fail clearly (assert or
    precondition check) rather than reading out of bounds.
-4. WHEN `circumcenter` returns `std::nullopt` for a triple, THE SYSTEM SHALL NOT enqueue a circle
-   event.
+4. WHEN `circumcenter` returns `std::nullopt` for a triple (collinear or finite-`double` overflow
+   per spec 01 R7), THE SYSTEM SHALL NOT enqueue a circle event.
 
 ## Acceptance Criteria
 1. All unit tests in `fortune_core_test` pass for both BST and linked-list beach lines.
@@ -130,7 +131,11 @@ public:
     std::vector<ArcSnapshot> snapshot(double sweep_y) const;
 };
 
-struct BuildResult { dcel::Dcel diagram; };
+struct BuildResult {
+    dcel::Dcel diagram;
+    int duplicates_removed = 0;
+    enum class Status { Ok, TooFewPoints, AllCollinear } status = Status::Ok;
+};
 BuildResult build(std::vector<geo::Point2> sites);
 
 }  // namespace fortune

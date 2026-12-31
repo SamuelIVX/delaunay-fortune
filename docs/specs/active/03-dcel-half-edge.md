@@ -32,7 +32,8 @@ diffed against the oracle.
    `std::vector` storage with `-1` meaning "none" — never raw pointers.
 3. For every half-edge `h`, `origin(twin(h)) == target(h)`.
 4. `dual_edges` must treat every Voronoi edge with **both incident faces defined** as dual to a
-   Delaunay edge — including unbounded rays (which are dual to convex-hull edges).
+   Delaunay edge — including unbounded rays (dual to convex-hull edges) and zero-length degenerate
+   diagonal edges emitted for cocircular sites (spec 05).
 
 ## Requirements
 1. WHEN an undirected edge is created via `make_edge(u, v, left, right)`, THE SYSTEM SHALL allocate
@@ -43,7 +44,9 @@ diffed against the oracle.
 4. WHEN `outgoing(vertex)` is iterated, THE SYSTEM SHALL enumerate every half-edge whose origin is
    that vertex exactly once, in rotational order around the vertex.
 5. WHEN a half-edge represents an unbounded Voronoi edge, THE SYSTEM SHALL permit its target vertex
-   to be `-1` (null) and mark it `is_ray = true`, without breaking bounded-face validation.
+   to be `-1` (null), mark it `is_ray = true`, and store its non-zero outward direction vector in
+   `ray_dir` so clipping (spec 06) can intersect the ray against any box without needing external
+   site coordinates.
 6. WHEN `validate::check(dcel)` runs, THE SYSTEM SHALL verify (a) twin-of-twin identity, (b) closed
    cycles for every bounded face, (c) `origin`/`target` consistency across twins, and (d) Euler's
    formula `V − E + F = 2` over the bounded portion, returning a `Report` naming the first violation.
@@ -85,12 +88,13 @@ using FaceId     = int;   // one face per Voronoi cell == one Delaunay site
 
 struct Vertex   { geo::Point2 pos; HalfEdgeId an_outgoing = -1; };
 struct HalfEdge {
-    VertexId   origin        = -1;
-    HalfEdgeId twin          = -1;
-    HalfEdgeId next          = -1;   // CCW around incident_face
-    HalfEdgeId prev          = -1;
-    FaceId     incident_face = -1;   // the Voronoi cell (site) to the left
-    bool       is_ray        = false;// unbounded: target (origin of twin) is null
+    VertexId    origin        = -1;
+    HalfEdgeId  twin          = -1;
+    HalfEdgeId  next          = -1;   // CCW around incident_face
+    HalfEdgeId  prev          = -1;
+    FaceId      incident_face = -1;   // the Voronoi cell (site) to the left
+    bool        is_ray        = false;// unbounded: target (origin of twin) is null
+    geo::Point2 ray_dir       = {0.0, 0.0}; // non-zero outward direction when is_ray == true
 };
 struct Face     { int site_index = -1; HalfEdgeId a_boundary = -1; };
 
