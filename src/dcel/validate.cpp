@@ -1,0 +1,127 @@
+/**
+ * @file validate.cpp
+ * @brief Implementation of DCEL topology and Euler validator (Spec 03 R6).
+ */
+#include "dcel/validate.hpp"
+
+#include <cstddef>
+
+namespace dcel::validate {
+
+Report check(const Dcel& dcel) {
+    Report rep;
+    const auto& verts = dcel.vertices();
+    const auto& hedges = dcel.half_edges();
+    const auto& faces = dcel.faces();
+
+    if (verts.empty() && hedges.empty() && faces.empty()) {
+        return rep;
+    }
+
+    const HalfEdgeId n_he = static_cast<HalfEdgeId>(hedges.size());
+    bool has_rays = false;
+    int active_edges = 0;
+
+    // (a) Twin-of-twin identity, active symmetry, and (b) origin/target consistency.
+    for (HalfEdgeId h = 0; h < n_he; ++h) {
+        const HalfEdge& he = hedges[h];
+        if (!he.active) {
+            continue;
+        }
+        const HalfEdgeId t = he.twin;
+        if (t < 0 || t >= n_he) {
+            rep.ok = false;
+            rep.first_violation = "half-edge " + std::to_string(h) + " has out-of-range twin";
+            return rep;
+        }
+        if (!hedges[t].active) {
+            rep.ok = false;
+            rep.first_violation =
+                "half-edge " + std::to_string(h) + " is active but its twin is inactive";
+            return rep;
+        }
+        if (hedges[t].twin != h) {
+            rep.ok = false;
+            rep.first_violation = "twin-of-twin mismatch at half-edge " + std::to_string(h);
+            return rep;
+        }
+        if (dcel.origin(t) != dcel.target(h)) {
+            rep.ok = false;
+            rep.first_violation =
+                "origin/target mismatch across twin at half-edge " + std::to_string(h);
+            return rep;
+        }
+        if (he.is_ray) {
+            has_rays = true;
+        }
+        if (h < t) {
+            ++active_edges;
+        }
+    }
+
+    // (c) Every bounded face cycle must close cleanly with consistent incident_face.
+    int bounded_faces = 0;
+    for (FaceId f = 0; f < static_cast<FaceId>(faces.size()); ++f) {
+        const HalfEdgeId start = faces[f].a_boundary;
+        if (start == -1 || !dcel.is_active(start)) {
+            continue;
+        }
+        HalfEdgeId cur = start;
+        bool closed = false;
+        bool touches_ray = false;
+        const std::size_t limit = hedges.size() + 1;
+        for (std::size_t step = 0; step < limit; ++step) {
+            if (!dcel.is_active(cur)) {
+                rep.ok = false;
+                rep.first_violation = "open or inactive cycle on face " + std::to_string(f);
+                return rep;
+            }
+            if (hedges[cur].incident_face != f) {
+                rep.ok = false;
+                rep.first_violation = "incident_face mismatch on face " + std::to_string(f) +
+                                      " at half-edge " + std::to_string(cur);
+                return rep;
+            }
+            if (hedges[cur].is_ray) {
+                touches_ray = true;
+                break;
+            }
+            cur = hedges[cur].next;
+            if (cur == start) {
+                closed = true;
+                break;
+            }
+            if (cur == -1) {
+                break;
+            }
+        }
+        if (!touches_ray) {
+            if (!closed) {
+                rep.ok = false;
+                rep.first_violation = "bounded face " + std::to_string(f) + " cycle did not close";
+                return rep;
+            }
+            ++bounded_faces;
+        }
+    }
+
+    rep.v = static_cast<int>(verts.size());
+    rep.e = active_edges;
+    rep.f = bounded_faces;
+
+    // (d) Euler's formula V - E + F = 2 over bounded diagrams (+1 for outer face).
+    if (!has_rays && rep.v > 0 && rep.e > 0) {
+        const int f_with_outer = rep.f + 1;
+        if (rep.v - rep.e + f_with_outer != 2) {
+            rep.ok = false;
+            rep.first_violation = "Euler violation: V=" + std::to_string(rep.v) +
+                                  " E=" + std::to_string(rep.e) +
+                                  " F(with outer)=" + std::to_string(f_with_outer);
+            return rep;
+        }
+    }
+
+    return rep;
+}
+
+}  // namespace dcel::validate
