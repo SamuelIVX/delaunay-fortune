@@ -192,11 +192,11 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
                         if (sj == s0 || sj == s1 || sj == s2) {
                             continue;
                         }
-                        if (geo::incircle(sites[static_cast<std::size_t>(s0)],
-                                          sites[static_cast<std::size_t>(s1)],
-                                          sites[static_cast<std::size_t>(s2)],
-                                          sites[static_cast<std::size_t>(sj)]) ==
-                            geo::Sign::Zero) {
+                        const geo::Sign inc = geo::incircle(sites[static_cast<std::size_t>(s0)],
+                                                            sites[static_cast<std::size_t>(s1)],
+                                                            sites[static_cast<std::size_t>(s2)],
+                                                            sites[static_cast<std::size_t>(sj)]);
+                        if (inc == geo::Sign::Zero) {
                             unite(static_cast<int>(i), static_cast<int>(j));
                         }
                         break;

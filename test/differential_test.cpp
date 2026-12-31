@@ -76,18 +76,18 @@ int main(int argc, char** argv) {
         const int n = 4 + static_cast<int>(i % 25);
         std::vector<geo::Point2> pts;
         switch (i % 4) {
-            case 0:
-                pts = test_gen::gen_uniform(rng, n);
-                break;
-            case 1:
-                pts = test_gen::gen_grid_snapped(rng, n);
-                break;
-            case 2:
-                pts = test_gen::gen_cocircular_perturbed(rng, n);
-                break;
-            default:
-                pts = test_gen::gen_collinear_perturbed(rng, n);
-                break;
+        case 0:
+            pts = test_gen::gen_uniform(rng, n);
+            break;
+        case 1:
+            pts = test_gen::gen_grid_snapped(rng, n);
+            break;
+        case 2:
+            pts = test_gen::gen_cocircular_perturbed(rng, n);
+            break;
+        default:
+            pts = test_gen::gen_collinear_perturbed(rng, n);
+            break;
         }
         std::string diag;
         if (!compare_once(pts, diag)) {
