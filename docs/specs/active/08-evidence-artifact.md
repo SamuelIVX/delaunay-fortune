@@ -1,0 +1,127 @@
+# Spec: Evidence Artifact — Fuzzing Campaign, Degeneracy Matrix & Performance Study
+
+## Objective
+Produce the reproducible proof report turning "I implemented Fortune's" into "I implemented
+Fortune's *and proved it robust*": (1) a fuzzing campaign of `>= 5,000,000` random + adversarial
+inputs with zero mismatches against the oracle, (2) a degenerate-category survival matrix, (3) an
+`n`-vs-wall-clock curve comparing Fortune's `O(n log n)` slope against the oracle's `O(n²)`, and
+(4) a `--robust` vs `--fast` demonstration using spec 01's `geo::set_fast_only(bool)` toggle.
+
+## Scope
+- Package / Module: `delaunay-fortune` / `bench/`, `test/evidence/`, `reports/`
+- Modifies:
+  - Creates: `bench/benchmark.cpp`, `test/evidence/fuzz_campaign.cpp`,
+    `test/evidence/degeneracy_matrix.cpp`, `test/evidence/robust_vs_fast.cpp`,
+    `tools/report_gen.cpp`, `reports/.gitkeep`, `reports/TEMPLATE.md`
+- Off-limits: everything under `src/**` (`01`–`07`) and `test/differential_test.cpp` (`05`). This
+  spec measures the finished system; any bug found is fixed in the owning spec.
+
+## Non-Goals
+- No new algorithm or correctness logic under `src/**`.
+- No micro-optimization of the sweep.
+- No claims beyond what measured numbers show — the report must state honestly that Bowyer–Watson /
+  randomized-incremental often outperform Fortune's in practice.
+
+## Invariants
+1. `src/**` is never modified to make a campaign pass; mismatches trigger fixes in owning specs.
+2. Every campaign run is seeded and deterministic (identical seed yields identical pass/fail and
+   failure artifacts).
+3. `demonstrate_robust_vs_fast()` always restores `geo::set_fast_only(false)` before returning.
+
+## Requirements
+1. WHEN the fuzz campaign runs `>= 5,000,000` inputs (uniform, clustered, grid-snapped,
+   cocircular-perturbed, collinear-perturbed), THE SYSTEM SHALL report zero triangulation mismatches
+   between post-clip Fortune's dual and the oracle (OC-3).
+2. WHEN a mismatch is found, THE SYSTEM SHALL persist the exact failing input (seed + points) to
+   `reports/failures/` for replay and fail the campaign.
+3. WHEN the degeneracy matrix runs, THE SYSTEM SHALL execute square grid, hex grid, single
+   cocircular ring, concentric rings, collinear run, all-collinear, exact duplicates, near
+   duplicates, two-topmost-y ties, and three-topmost-y ties, recording pass/fail per category.
+4. WHEN the performance study runs, THE SYSTEM SHALL time Fortune's and the oracle over
+   `n in {10, 100, 1k, 10k, 100k, 1M}` (oracle capped where impractical) on uniform and clustered
+   distributions, `>= 5` trials each, reporting median, p05, and p95.
+5. WHEN timing data is fit, THE SYSTEM SHALL report Fortune's empirical growth consistent with
+   `O(n log n)` and the oracle's consistent with `O(n²)` on clustered input.
+6. WHEN `--robust` vs `--fast` runs, THE SYSTEM SHALL use spec 01's `geo::set_fast_only(bool)`
+   toggle to exhibit at least one concrete input where plain-`double` predicates fail (mismatch,
+   crash, or invalid output) and adaptive predicates match the oracle.
+7. WHEN the report is generated, THE SYSTEM SHALL emit a single Markdown file embedding all tables,
+   the growth fit, the robust-vs-fast case, the honest practice caveat, and optionally a spec-07 SVG.
+8. WHEN regenerated from the same seeds and machine, THE SYSTEM SHALL reproduce correctness results
+   identically.
+9. WHEN run in CI, THE SYSTEM SHALL support a reduced count flag (e.g. `100k`) so it fits CI time
+   budgets while keeping `5M` as the documented full target.
+10. WHEN peak memory is measured during the largest Fortune's run, THE SYSTEM SHALL report it to
+    substantiate `O(n)` working memory.
+
+## Failure Modes & Edge Cases
+1. WHEN `reports/failures/` does not exist during a mismatch, THE SYSTEM SHALL create the directory
+   before writing the replayable failure artifact.
+2. WHEN `--fast` causes an invalid/non-planar result instead of a clean mismatch, the harness SHALL
+   catch/record that failure safely without crashing the report generator itself.
+3. WHEN `geo::set_fast_only(true)` is set inside `demonstrate_robust_vs_fast()`, THE SYSTEM SHALL
+   guarantee restoration to `false` via an RAII scope guard even if an exception is thrown.
+4. WHEN peak RSS is queried across macOS vs Linux, THE SYSTEM SHALL account for platform units
+   (`ru_maxrss` is bytes on macOS, KiB on Linux).
+
+## Acceptance Criteria
+1. Full `5,000,000` fuzz campaign reports `0` mismatches (and CI `100k` flag passes).
+2. Injecting a known-bad build produces a replayable file under `reports/failures/`.
+3. All 10 degeneracy matrix categories pass.
+4. Generated Markdown report includes all required sections, growth fit, peak memory, and the
+   robust-vs-fast failure case.
+
+## Design
+```cpp
+namespace evidence {
+
+struct Generator { std::string name; std::function<std::vector<geo::Point2>(std::mt19937&)> gen; };
+
+struct FuzzResult { std::uint64_t runs=0, mismatches=0; std::vector<std::string> failure_paths; };
+FuzzResult run_fuzz(const std::vector<Generator>&, std::uint64_t count, std::uint64_t seed);
+
+struct MatrixRow { std::string category; bool passed; std::string note; };
+std::vector<MatrixRow> run_degeneracy_matrix();
+
+struct TimingRow { std::string algo, dist; int n; double median_s, p05_s, p95_s; std::size_t peak_bytes; };
+std::vector<TimingRow> run_timing_sweep(std::vector<int> ns, int trials);
+
+struct RobustCase { std::vector<geo::Point2> input; bool fast_wrong; bool robust_ok; };
+RobustCase demonstrate_robust_vs_fast();   // uses geo::set_fast_only(bool) from spec 01 (R6)
+
+std::string generate_report(const FuzzResult&, const std::vector<MatrixRow>&,
+                            const std::vector<TimingRow>&, const RobustCase&);
+
+}  // namespace evidence
+```
+
+## Current State
+- Specs 01–07 are specified, including `geo::set_fast_only(bool)` added to spec 01 (R13) to close
+  the robust-vs-fast seam gap. `[assumed]` Falsified if any upstream spec is not merged first.
+- No benchmark or report code exists. `[verified]` `bench/`, `test/evidence/`, `reports/` are empty.
+- Peak RSS units differ between macOS (`mach_task_basic_info` / `ru_maxrss` bytes) and Linux
+  (`ru_maxrss` KiB). `[verified]` Handle via `#ifdef __APPLE__`.
+
+## Tests
+- `fuzzCampaignZeroMismatch_5M_allGenerators (R1)`
+- `mismatchPersistedAndReplayableAsRegression (R2)`
+- `degeneracyMatrixAllCategoriesPass (R3)`
+- `timingSweepCollectsBothAlgosAllSizes (R4)`
+- `fortuneGrowthConsistentWithNLogN_oracleWithNSquared (R5)`
+- `robustPathCorrectWhereFastPathFails (R6)` — assert `fast_wrong == true && robust_ok == true` and
+  `geo::fast_only() == false` after return.
+- `reportEmbedsAllSections (R7)`
+- `campaignReproducibleFromSeed (R8)`
+- `ciReducedCountFlagRespected (R9)`
+- `peakMemoryReportedForLargestRun (R10)`
+
+## Constraints
+- Dependencies: `01`–`06` (certified pipeline), `05` (`test/differential_test.cpp`), and `07`
+  (optional report SVG). Terminal spec — merges last.
+- Backward compatibility: adds measurement/reporting code only; zero library API changes.
+- Oracle Contract: certifies **OC-3** (`README.md`) at `>= 5M` scale.
+
+## Context
+- Jonathan Shewchuk, *DCG* 18 (1997).
+- Steven Fortune, *Algorithmica* 2 (1987).
+- de Berg et al., *Computational Geometry* (3rd ed.), Ch. 7.
