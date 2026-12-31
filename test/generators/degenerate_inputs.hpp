@@ -34,7 +34,7 @@ inline std::vector<geo::Point2> hex_grid(int rows = 4, int cols = 4) {
     std::vector<geo::Point2> pts;
     const double h = std::sqrt(3.0) * 0.5;
     for (int r = 0; r < rows; ++r) {
-        const double x_off = (r % 2 == 1) ? 0.5 : 0.0;
+        const double x_off = (r % 2 != 0) ? 0.5 : 0.0;
         for (int c = 0; c < cols; ++c) {
             pts.push_back({static_cast<double>(c) + x_off, static_cast<double>(r) * h});
         }
