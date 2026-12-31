@@ -40,7 +40,9 @@ bool euler_holds(const Triangulation& tri) {
     return (v - e + f) == 2;
 }
 
-bool same_edge_set(const EdgeSet& a, const EdgeSet& b) { return a == b; }
+bool same_edge_set(const EdgeSet& a, const EdgeSet& b) {
+    return a == b;
+}
 
 bool same_triangulation(const Triangulation& a, const Triangulation& b) {
     return same_edge_set(a.edge_set(), b.edge_set());

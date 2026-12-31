@@ -25,6 +25,57 @@ void check(bool cond, const char* name) {
     }
 }
 
+// Verify convex-hull coverage independently (Spec 02 R1):
+// (1) no duplicate directed edges, (2) boundary edges form one closed cycle,
+// (3) every site lies on or left of every directed boundary edge.
+bool covers_convex_hull(const oracle::Triangulation& tri) {
+    if (tri.tris.empty()) {
+        return false;
+    }
+    std::map<std::pair<int, int>, int> directed_count;
+    for (const oracle::Tri& t : tri.tris) {
+        if (++directed_count[{t.a, t.b}] > 1 || ++directed_count[{t.b, t.c}] > 1 ||
+            ++directed_count[{t.c, t.a}] > 1) {
+            return false;
+        }
+    }
+    std::map<int, int> next_v;
+    std::map<int, int> in_deg;
+    for (const auto& entry : directed_count) {
+        const int u = entry.first.first;
+        const int v = entry.first.second;
+        if (directed_count.find({v, u}) != directed_count.end()) {
+            continue;
+        }
+        if (next_v.count(u) > 0) {
+            return false;  // Boundary vertex with out-degree > 1.
+        }
+        next_v[u] = v;
+        ++in_deg[v];
+        for (const geo::Point2& p : tri.sites) {
+            if (geo::orient2d(tri.sites[u], tri.sites[v], p) == geo::Sign::Negative) {
+                return false;
+            }
+        }
+    }
+    if (next_v.empty()) {
+        return false;
+    }
+    for (const auto& entry : next_v) {
+        if (in_deg[entry.first] != 1) {
+            return false;
+        }
+    }
+    const int start = next_v.begin()->first;
+    int cur = start;
+    std::size_t steps = 0;
+    do {
+        cur = next_v[cur];
+        ++steps;
+    } while (cur != start && steps <= next_v.size());
+    return cur == start && steps == next_v.size();
+}
+
 void test_status_and_edge_cases() {
     using oracle::BuildResult;
 
@@ -55,6 +106,7 @@ void test_near_collinear_hull_not_suppressed() {
     check(res.tri.tris.size() == 1, "near-collinear preserves triangle");
     check(oracle::checks::delaunay_empty_circumcircles(res.tri), "near-collinear Delaunay");
     check(oracle::checks::euler_holds(res.tri), "near-collinear Euler");
+    check(covers_convex_hull(res.tri), "near-collinear hull coverage");
 }
 
 void test_degeneracy_categories() {
@@ -71,6 +123,7 @@ void test_degeneracy_categories() {
     check(rg.status == oracle::BuildResult::Status::Ok, "grid Ok");
     check(oracle::checks::delaunay_empty_circumcircles(rg.tri), "grid Delaunay");
     check(oracle::checks::euler_holds(rg.tri), "grid Euler");
+    check(covers_convex_hull(rg.tri), "grid hull coverage");
 
     // Exact cocircular ring: 8 integer points on x^2 + y^2 = 25.
     std::vector<Point2> ring = {{5, 0},  {3, 4},   {0, 5},  {-3, 4},
@@ -80,6 +133,7 @@ void test_degeneracy_categories() {
     check(rr1.status == oracle::BuildResult::Status::Ok, "ring Ok");
     check(oracle::checks::delaunay_empty_circumcircles(rr1.tri), "ring Delaunay");
     check(oracle::checks::euler_holds(rr1.tri), "ring Euler");
+    check(covers_convex_hull(rr1.tri), "ring hull coverage");
     check(oracle::checks::same_triangulation(rr1.tri, rr2.tri), "ring deterministic");
 
     // Verify every interior edge of the exact cocircular ring satisfies canonical diagonal rule.
@@ -122,14 +176,15 @@ void test_degeneracy_categories() {
     check(rcr.status == oracle::BuildResult::Status::Ok, "collinear run Ok");
     check(oracle::checks::delaunay_empty_circumcircles(rcr.tri), "collinear run Delaunay");
     check(oracle::checks::euler_holds(rcr.tri), "collinear run Euler");
+    check(covers_convex_hull(rcr.tri), "collinear run hull coverage");
 
     // Exact duplicates + signed zero duplicates mixed with valid sites.
     std::vector<Point2> dups = {{0, 0}, {-0.0, 0.0}, {1, 0}, {1, 0}, {0, 1}, {1, 1}};
     auto rd = oracle::triangulate(dups);
-    check(rd.status == oracle::BuildResult::Status::Ok && rd.duplicates_removed == 2,
-          "dups count");
+    check(rd.status == oracle::BuildResult::Status::Ok && rd.duplicates_removed == 2, "dups count");
     check(oracle::checks::delaunay_empty_circumcircles(rd.tri), "dups Delaunay");
     check(oracle::checks::euler_holds(rd.tri), "dups Euler");
+    check(covers_convex_hull(rd.tri), "dups hull coverage");
 }
 
 void test_random_and_edge_set_equality() {
@@ -147,7 +202,14 @@ void test_random_and_edge_set_equality() {
         check(res.status == oracle::BuildResult::Status::Ok, "random Ok");
         check(oracle::checks::delaunay_empty_circumcircles(res.tri), "random Delaunay");
         check(oracle::checks::euler_holds(res.tri), "random Euler");
+        check(covers_convex_hull(res.tri), "random hull coverage");
     }
+
+    // Confirm covers_convex_hull rejects an incomplete triangulation (missing bottom triangle).
+    oracle::Triangulation incomplete;
+    incomplete.sites = {{0, 0}, {2, 0}, {2, 2}, {0, 2}, {1, 1}};
+    incomplete.tris = {{1, 2, 4}, {2, 3, 4}, {3, 0, 4}};
+    check(!covers_convex_hull(incomplete), "covers_convex_hull rejects missing triangle");
 
     // same_edge_set / same_triangulation checks.
     oracle::Triangulation a;
