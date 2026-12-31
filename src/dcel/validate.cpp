@@ -42,8 +42,7 @@ Report check(const Dcel& dcel) {
         }
         if (hedges[t].twin != h) {
             rep.ok = false;
-            rep.first_violation =
-                "twin-of-twin mismatch at half-edge " + std::to_string(h);
+            rep.first_violation = "twin-of-twin mismatch at half-edge " + std::to_string(h);
             return rep;
         }
         if (dcel.origin(t) != dcel.target(h)) {
@@ -74,8 +73,7 @@ Report check(const Dcel& dcel) {
         for (std::size_t step = 0; step < limit; ++step) {
             if (!dcel.is_active(cur)) {
                 rep.ok = false;
-                rep.first_violation =
-                    "open or inactive cycle on face " + std::to_string(f);
+                rep.first_violation = "open or inactive cycle on face " + std::to_string(f);
                 return rep;
             }
             if (hedges[cur].incident_face != f) {
@@ -100,8 +98,7 @@ Report check(const Dcel& dcel) {
         if (!touches_ray) {
             if (!closed) {
                 rep.ok = false;
-                rep.first_violation =
-                    "bounded face " + std::to_string(f) + " cycle did not close";
+                rep.first_violation = "bounded face " + std::to_string(f) + " cycle did not close";
                 return rep;
             }
             ++bounded_faces;

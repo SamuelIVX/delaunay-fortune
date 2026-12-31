@@ -23,12 +23,12 @@ struct Vertex {
 struct HalfEdge {
     VertexId origin = -1;
     HalfEdgeId twin = -1;
-    HalfEdgeId next = -1;          // CCW around incident_face
+    HalfEdgeId next = -1;           // CCW around incident_face
     HalfEdgeId prev = -1;
-    FaceId incident_face = -1;     // Voronoi cell (site) to the left
-    bool is_ray = false;           // unbounded: target (origin of twin) is -1
-    bool active = true;            // false after remove_edge() tombstone
-    geo::Point2 ray_dir{0.0, 0.0}; // non-zero outward direction when is_ray == true
+    FaceId incident_face = -1;      // Voronoi cell (site) to the left
+    bool is_ray = false;            // unbounded: target (origin of twin) is -1
+    bool active = true;             // false after remove_edge() tombstone
+    geo::Point2 ray_dir{0.0, 0.0};  // non-zero outward direction when is_ray == true
 };
 
 struct Face {
@@ -37,7 +37,7 @@ struct Face {
 };
 
 class Dcel {
-public:
+  public:
     VertexId add_vertex(const geo::Point2& p);
     HalfEdgeId make_edge(VertexId u, VertexId v, FaceId left, FaceId right);
     HalfEdgeId make_ray(VertexId u, const geo::Point2& dir, FaceId left, FaceId right);
@@ -80,7 +80,7 @@ public:
     const std::vector<HalfEdge>& half_edges() const { return half_edges_; }
     const std::vector<Face>& faces() const { return faces_; }
 
-private:
+  private:
     std::vector<Vertex> vertices_;
     std::vector<HalfEdge> half_edges_;
     std::vector<Face> faces_;
