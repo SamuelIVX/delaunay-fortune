@@ -1,0 +1,183 @@
+/**
+ * @file fortune_core_test.cpp
+ * @brief Unit and differential tests for Spec 04 Fortune's sweepline core (OC-3).
+ */
+#include "fortune/fortune.hpp"
+
+#include <cmath>
+#include <iostream>
+#include <random>
+#include <vector>
+
+#include "dcel/to_triangulation.hpp"
+#include "fortune/breakpoint.hpp"
+#include "fortune/event_queue.hpp"
+#include "oracle/bowyer_watson.hpp"
+#include "oracle/checks.hpp"
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool cond, const char* name) {
+    if (!cond) {
+        std::cerr << "FAIL: " << name << "\n";
+        ++g_failures;
+    }
+}
+
+void test_event_queue_order() {
+    fortune::EventQueue q;
+    fortune::Event e1;
+    e1.kind = fortune::Event::Kind::Site;
+    e1.point = {2.0, 5.0};
+    fortune::Event e2;
+    e2.kind = fortune::Event::Kind::Site;
+    e2.point = {1.0, 5.0};
+    fortune::Event e3;
+    e3.kind = fortune::Event::Kind::Circle;
+    e3.point = {1.0, 5.0};
+    fortune::Event e4;
+    e4.kind = fortune::Event::Kind::Site;
+    e4.point = {0.0, 10.0};
+
+    q.push(e1);
+    q.push(e3);
+    q.push(e2);
+    q.push(e4);
+
+    check(q.pop().point.y == 10.0, "pops greatest y first");
+    const auto p2 = q.pop();
+    check(p2.point.x == 1.0 && p2.kind == fortune::Event::Kind::Site,
+          "tie breaks by x then Site before Circle");
+    const auto p3 = q.pop();
+    check(p3.point.x == 1.0 && p3.kind == fortune::Event::Kind::Circle, "Circle after Site");
+    check(q.pop().point.x == 2.0, "larger x last");
+}
+
+void test_breakpoint_roots_and_equal_y() {
+    // Verified analytic case: fl=(0,2), fr=(2,1), sweep_y=0 -> root = 4 - sqrt(10) ~ 0.837722.
+    const double x1 = fortune::breakpoint::x_of({0.0, 2.0}, {2.0, 1.0}, 0.0);
+    check(std::fabs(x1 - (4.0 - std::sqrt(10.0))) < 1e-12, "breakpoint selects left-to-right root");
+
+    // Reversed foci: fl=(2,1), fr=(0,2), sweep_y=0 -> root = 4 + sqrt(10) ~ 7.162278.
+    const double x2 = fortune::breakpoint::x_of({2.0, 1.0}, {0.0, 2.0}, 0.0);
+    check(std::fabs(x2 - (4.0 + std::sqrt(10.0))) < 1e-12, "breakpoint selects reversed root");
+
+    // Equal focus y -> exact midpoint.
+    const double xm = fortune::breakpoint::x_of({1.0, 5.0}, {5.0, 5.0}, 2.0);
+    check(xm == 3.0, "breakpoint equal focus y is midpoint");
+
+    // Site directly on sweepline -> vertical ray at that site's x.
+    const double xv = fortune::breakpoint::x_of({1.0, 5.0}, {4.0, 2.0}, 2.0);
+    check(xv == 4.0, "breakpoint right focus on sweepline");
+}
+
+void test_circle_vertex_and_snapshot_callback() {
+    // Single acute triangle: one Voronoi vertex at exact circumcenter (0.5, 0.5).
+    std::vector<geo::Point2> tri = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}};
+    double last_y = 1e300;
+    bool monotonic = true;
+    int callbacks = 0;
+    auto res = fortune::build(tri, [&](double sy, const std::vector<fortune::ArcSnapshot>& snap) {
+        if (sy > last_y) {
+            monotonic = false;
+        }
+        last_y = sy;
+        if (snap.empty()) {
+            monotonic = false;
+        }
+        ++callbacks;
+    });
+    check(res.status == fortune::BuildResult::Status::Ok, "triangle build Ok");
+    check(res.site_events_processed == 3, "3 site events");
+    check(res.circle_events_processed <= 1, "at most 2n-5 circle events");
+    check(res.diagram.vertices().size() == 1, "single Voronoi vertex");
+    if (res.diagram.vertices().size() == 1) {
+        const auto pos = res.diagram.vertices()[0].pos;
+        check(std::fabs(pos.x - 0.5) < 1e-12 && std::fabs(pos.y - 0.5) < 1e-12,
+              "circleEventRecordsCircumcenterVoronoiVertex");
+    }
+    check(callbacks > 0 && monotonic, "on_snapshot invoked with non-increasing sweep_y");
+
+    // Check OC-3 match against oracle.
+    auto ora = oracle::triangulate(tri);
+    check(oracle::checks::same_edge_set(dcel::to_triangulation::dual_edges(res.diagram),
+                                        ora.tri.edge_set()),
+          "triangle dual matches oracle");
+}
+
+void test_diverging_triple_and_bst_vs_list() {
+    // CCW (diverging) triple whose circumcircle bottom lies below the lower sites:
+    // Fortune must NOT enqueue a false circle event for the diverging order.
+    std::vector<geo::Point2> pts = {{0.0, 10.0}, {2.0, 9.0}, {4.0, 10.0}, {2.0, 4.0}};
+    auto ora = oracle::triangulate(pts);
+    auto r_bst = fortune::build(pts, nullptr, fortune::BeachLine::Mode::BalancedBST);
+    auto r_lst = fortune::build(pts, nullptr, fortune::BeachLine::Mode::LinkedList);
+    check(r_bst.status == fortune::BuildResult::Status::Ok, "bst Ok");
+    check(r_lst.status == fortune::BuildResult::Status::Ok, "list Ok");
+    const auto d_bst = dcel::to_triangulation::dual_edges(r_bst.diagram);
+    const auto d_lst = dcel::to_triangulation::dual_edges(r_lst.diagram);
+    check(oracle::checks::same_edge_set(d_bst, d_lst),
+          "linkedListAndBstBeachLineProduceIdenticalOutput");
+    check(oracle::checks::same_edge_set(d_bst, ora.tri.edge_set()),
+          "diverging triple case matches oracle");
+}
+
+void test_differential_random_general_position() {
+    std::mt19937_64 rng(202604ULL);
+    std::uniform_real_distribution<double> dist(-1000.0, 1000.0);
+
+    // Core Spec 04 R8 acceptance: differential match vs oracle across random inputs.
+    // Run 1000 cases in-test for fast CI while covering sizes 4..80 thoroughly.
+    const int trials = 1000;
+    int mismatches = 0;
+    for (int t = 0; t < trials; ++t) {
+        const int n = 4 + (t % 77);
+        std::vector<geo::Point2> pts;
+        pts.reserve(static_cast<std::size_t>(n));
+        for (int i = 0; i < n; ++i) {
+            pts.push_back({dist(rng), dist(rng)});
+        }
+        auto ora = oracle::triangulate(pts);
+        if (ora.status != oracle::BuildResult::Status::Ok) {
+            continue;
+        }
+        auto fort = fortune::build(pts);
+        if (fort.status != fortune::BuildResult::Status::Ok) {
+            ++mismatches;
+            std::cerr << "Status mismatch at trial " << t << " (n=" << n << ")\n";
+            break;
+        }
+        if (fort.circle_events_processed > static_cast<std::uint64_t>(2 * n - 5)) {
+            check(false, "circle events exceed 2n-5");
+            break;
+        }
+        const auto dual = dcel::to_triangulation::dual_edges(fort.diagram);
+        if (!oracle::checks::same_edge_set(dual, ora.tri.edge_set())) {
+            ++mismatches;
+            std::cerr << "Edge mismatch at trial " << t << " (n=" << n
+                      << ", dual=" << dual.size()
+                      << ", ora=" << ora.tri.edge_set().size() << ")\n";
+            break;
+        }
+    }
+    check(mismatches == 0, "fortuneMatchesOracle_randomGeneralPosition");
+}
+
+}  // namespace
+
+int main() {
+    test_event_queue_order();
+    test_breakpoint_roots_and_equal_y();
+    test_circle_vertex_and_snapshot_callback();
+    test_diverging_triple_and_bst_vs_list();
+    test_differential_random_general_position();
+
+    if (g_failures > 0) {
+        std::cerr << g_failures << " test(s) failed.\n";
+        return 1;
+    }
+    std::cout << "fortune_core_test: all checks passed.\n";
+    return 0;
+}
