@@ -67,10 +67,10 @@ void Dcel::set_origin(HalfEdgeId h, VertexId v) {
         return;
     }
     half_edges_[h].origin = v;
-    half_edges_[h].is_ray = (target(h) == -1);
+    half_edges_[h].is_ray = (v == -1 || target(h) == -1);
     const HalfEdgeId t = half_edges_[h].twin;
     if (t >= 0 && t < static_cast<HalfEdgeId>(half_edges_.size())) {
-        half_edges_[t].is_ray = (v == -1);
+        half_edges_[t].is_ray = (v == -1 || origin(t) == -1);
     }
     if (v >= 0 && v < static_cast<VertexId>(vertices_.size()) && vertices_[v].an_outgoing == -1) {
         vertices_[v].an_outgoing = h;

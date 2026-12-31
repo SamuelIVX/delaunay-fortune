@@ -33,6 +33,16 @@ target_link_libraries(dcel PUBLIC geo oracle)
 target_include_directories(dcel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_options(dcel PUBLIC ${DF_STRICT_FLAGS})
 
+add_library(fortune
+    src/fortune/breakpoint.cpp
+    src/fortune/event_queue.cpp
+    src/fortune/beachline.cpp
+    src/fortune/fortune.cpp
+)
+target_link_libraries(fortune PUBLIC geo dcel)
+target_include_directories(fortune PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(fortune PUBLIC ${DF_STRICT_FLAGS})
+
 # Tests (test/exact/exact_reference.hpp is NEVER linked into `geo`).
 enable_testing()
 
@@ -52,6 +62,10 @@ add_test(NAME bowyer_watson_test COMMAND bowyer_watson_test)
 add_executable(dcel_test test/dcel_test.cpp)
 target_link_libraries(dcel_test PRIVATE dcel oracle)
 add_test(NAME dcel_test COMMAND dcel_test)
+
+add_executable(fortune_core_test test/fortune_core_test.cpp)
+target_link_libraries(fortune_core_test PRIVATE fortune dcel oracle)
+add_test(NAME fortune_core_test COMMAND fortune_core_test)
 
 add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
 target_link_libraries(predicate_fuzz PRIVATE geo)
