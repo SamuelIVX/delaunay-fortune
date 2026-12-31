@@ -1,0 +1,14 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "enabledManagers": ["github-actions"],
+  "packageRules": [
+    {
+      "description": "Group shared-ci workflow updates for manual review",
+      "matchManagers": ["github-actions"],
+      "matchPackagePrefixes": ["SamuelIVX/workflows"],
+      "groupName": "shared-ci",
+      "automerge": false
+    }
+  ]
+}
