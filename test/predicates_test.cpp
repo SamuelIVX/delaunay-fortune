@@ -102,14 +102,22 @@ void test_escalation_paths() {
 
     // Near-collinear perturbed input forces escalation past Stage A.
     geo::reset_escalation_stats();
-    const double eps = std::ldexp(1.0, -52);
     Point2 a{0.5, 0.5};
     Point2 b{12.0, 12.0};
-    Point2 c{24.0, 24.0 + eps};
+    Point2 c{24.0, std::nextafter(24.0, std::numeric_limits<double>::infinity())};
+    check(geo::orient2d(a, b, c) == Sign::Positive, "escalates near collinear positive");
     check(geo::orient2d(a, b, c) == exact_ref::orient2d_exact_ref(a, b, c),
           "escalates near collinear sign");
     s = geo::escalation_stats();
     check(s.adaptive + s.exact > 0, "escalatesToExact_onPerturbedCollinearNearZero");
+
+    // Stage B degree-4 underflow regression: must escalate to Stage C and return Positive.
+    const double s_val = std::ldexp(1.0, -232);
+    const double u_val = std::ldexp(1.0, -284);
+    check(geo::incircle({s_val, s_val}, {s_val + 4.0 * u_val, s_val},
+                        {s_val, s_val + 4.0 * u_val}, {s_val + u_val, s_val + u_val}) ==
+              Sign::Positive,
+          "incircle degree-4 underflow escalates to Stage C");
 
     // Subnormal coordinate input hits exact Stage C cleanly.
     geo::reset_escalation_stats();
@@ -150,6 +158,11 @@ void test_circumcenter() {
     const double sub = std::numeric_limits<double>::denorm_min();
     check(!geo::circumcenter({0, 0}, {1, 0}, {2, sub}).has_value(),
           "circumcenterOverflowReturnsNullopt");
+
+    // Subnormal ties-to-even rounding regression: exact center is (1.5*t, 1.5*t) -> (2*t, 2*t).
+    auto sub_cc = geo::circumcenter({0.0, 0.0}, {3.0 * sub, 0.0}, {0.0, 3.0 * sub});
+    check(sub_cc.has_value() && sub_cc->x == 2.0 * sub && sub_cc->y == 2.0 * sub,
+          "subnormal circumcenter ties-to-even rounding");
 
     // Representable-nearest center for (1,1), (1+2^-52,1), (1,1+2^-52) is finite and within 1 ULP.
     const double u = std::ldexp(1.0, -52);

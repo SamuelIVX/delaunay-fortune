@@ -18,6 +18,10 @@ int main(int argc, char** argv) {
     if (argc >= 2) {
         total = std::stoull(argv[1]);
     }
+    if (total == 0) {
+        std::cerr << "FAIL: iteration count must be >= 1\n";
+        return 1;
+    }
 
     geo::set_fast_only(false);
     std::mt19937_64 rng(0xDEC0DE2026ULL);

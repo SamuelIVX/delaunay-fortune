@@ -625,7 +625,7 @@ double exact_ratio_to_double(const Dyadic& num, const Dyadic& den) {
         const bool lsb = !q.limbs.empty() && ((q.limbs[0] & 1U) != 0U);
         q.shift_right_bits(1);
         ++final_exp;
-        if (static_cast<int>(q.bit_length()) == 53 && final_exp >= -1074) {
+        if ((static_cast<int>(q.bit_length()) == 53 && final_exp >= -1074) || final_exp == -1074) {
             if (lsb) {
                 const bool q_odd = !q.limbs.empty() && ((q.limbs[0] & 1U) != 0U);
                 if (sticky || q_odd) {
@@ -887,7 +887,9 @@ Sign incircle(const Point2& a, const Point2& b, const Point2& c, const Point2& d
                                          mul_exp(lc, ab));
         if (all_finite(total)) {
             const double est = expansion_estimate(total);
-            if (est != 0.0 || total.empty()) {
+            // Never return Sign::Zero from Stage B on possible degree-4 underflow:
+            // let Stage C exact arithmetic certify true zero and subnormal signs.
+            if (est != 0.0 && std::fabs(est) > 1e-290) {
                 ++g_stats.adaptive;
                 return sign_of(est);
             }
