@@ -216,10 +216,8 @@ void test_circle_vertex_and_snapshot_callback() {
     check(found_out_02, "ray between (0,0) and (1,3) points outward (-3,1)");
 
     // Skewed large-x / tiny-y differential regression.
-    std::vector<geo::Point2> sk_pts = {{8.6e73, 1.3e-101},
-                                       {-6.2e73, 9.3e-101},
-                                       {8.9e73, 5.3e-101},
-                                       {6e72, -3.9e-101}};
+    std::vector<geo::Point2> sk_pts = {
+        {8.6e73, 1.3e-101}, {-6.2e73, 9.3e-101}, {8.9e73, 5.3e-101}, {6e72, -3.9e-101}};
     auto sk_ora = oracle::triangulate(sk_pts);
     auto sk_fort = fortune::build(sk_pts);
     check(sk_fort.status == fortune::BuildResult::Status::Ok &&
@@ -302,7 +300,8 @@ void test_differential_random_general_position() {
             }
             if (he.is_ray) {
                 const auto& tw = fort.diagram.half_edges()[static_cast<std::size_t>(he.twin)];
-                if (he.ray_dir.x != -tw.ray_dir.x || he.ray_dir.y != -tw.ray_dir.y) {
+                if (std::fabs(he.ray_dir.x + tw.ray_dir.x) > 0.0 ||
+                    std::fabs(he.ray_dir.y + tw.ray_dir.y) > 0.0) {
                     ++mismatches;
                     std::cerr << "Twin ray_dir not opposite at trial " << t << "\n";
                     break;
