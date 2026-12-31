@@ -65,14 +65,17 @@ full-precision cost only on near-degenerate inputs.
 5. WHEN the predicate fuzz harness runs 1,000,000 inputs drawn from a mix of uniform-random and
    near-degenerate (perturbed-collinear, perturbed-cocircular) generators, THE SYSTEM SHALL produce
    a sign identical to the exact `BigRational` reference on 100% of inputs (zero mismatches).
-6. WHEN `circumcenter(a, b, c)` is called on three non-collinear sites, THE SYSTEM SHALL return the
-   center `(x, y)` of their circumcircle such that the three squared distances to the returned point
-   differ by no more than `1e-9` relative to the mean squared radius.
+6. WHEN `circumcenter(a, b, c)` is called on three non-collinear sites whose exact center is
+   representable as finite `double`, THE SYSTEM SHALL return the rounded center `(x, y)` such that
+   each coordinate is within `1` ULP of the exact center (and for well-conditioned inputs where
+   `max_coord <= 10 * radius`, the three squared distances agree within `1e-9` relative to the mean
+   squared radius).
 7. WHEN `circumcenter(a, b, c)` is called on collinear sites (`orient2d(a,b,c) == 0`) OR when the
    mathematically correct center exceeds finite `double` range (`!std::isfinite(cx) || !std::isfinite(cy)`),
    THE SYSTEM SHALL report failure via a `std::optional<Point2>` empty result rather than dividing
-   by zero or returning `inf`/`NaN`. Callers (specs 04/05) must treat `std::nullopt` by skipping
-   circle-event scheduling for that triple.
+   by zero or returning `inf`/`NaN`. Callers (specs 04/05) must treat an overflow on a live triple
+   by returning `BuildResult::Status::UnsupportedOverflow` rather than silently skipping the circle
+   event.
 8. WHEN a predicate is called with two or more coincident argument points, THE SYSTEM SHALL still
    return a well-defined sign (`orient2d` with a repeated point returns `0`) and SHALL NOT read
    uninitialized memory or produce `NaN`.
@@ -85,9 +88,14 @@ full-precision cost only on near-degenerate inputs.
     `Point2::operator==`), preserving first-occurrence order, and SHALL set `removed_out` to the
     number removed.
 12. WHEN `geo::degeneracy::sos_compare(i, j, sites)` is called, THE SYSTEM SHALL impose a total,
-    deterministic Simulation-of-Simplicity order on site indices used to break `orient2d`/`incircle`
-    sign ties.
-13. WHEN `geo::set_fast_only(true)` is active on the current thread, THE SYSTEM SHALL bypass Stages
+    deterministic Simulation-of-Simplicity order on site indices.
+13. WHEN `geo::degeneracy::cocircular_diagonal_uses_ac(a, b, c, d, sites)` is called for four
+    cocircular sites `(a, b, c, d)` in cyclic CCW order, THE SYSTEM SHALL return `true` iff the
+    selected diagonal is `(a, c)` — specifically, pick the diagonal incident to the vertex with
+    minimum `sos_compare` rank (`min(rank(a), rank(c)) < min(rank(b), rank(d))`). Both the oracle
+    (spec 02) and Fortune's (spec 05) import this exact function so they always pick the same
+    diagonal.
+14. WHEN `geo::set_fast_only(true)` is active on the current thread, THE SYSTEM SHALL bypass Stages
     B and C and return the Stage A plain-`double` sign estimate directly (still incrementing the
     `fast` counter and never producing `NaN`), enabling spec 08 R6's `--robust` vs `--fast`
     demonstration without duplicating predicate code.
@@ -96,8 +104,9 @@ full-precision cost only on near-degenerate inputs.
 1. WHEN `circumcenter(a, b, c)` receives collinear/coincident points (`orient2d == 0`) or near-collinear
    points whose center overflows finite `double` (e.g. `(0,0), (1,0), (2, 2^-1074)`), THE SYSTEM
    SHALL return `std::nullopt` with no division by zero, `inf`, or `NaN`.
-2. WHEN `dedup` receives an empty vector or a single point, THE SYSTEM SHALL return it unchanged
-   with `removed_out = 0`.
+2. WHEN `dedup` receives an empty vector, THE SYSTEM SHALL return it empty with `removed_out = 0`;
+   WHEN it receives a single point, THE SYSTEM SHALL return it with `-0.0` normalized to `+0.0` and
+   `removed_out = 0`.
 3. WHEN `dedup` or `Point2::operator==` encounters `-0.0` vs `+0.0`, THE SYSTEM SHALL normalize
    signed zeros (`-0.0` → `+0.0`) before comparing/hashing so geometrically coincident points are
    always treated as duplicates and hash/equality never disagree.
@@ -144,7 +153,7 @@ Sign orient2d(const Point2& a, const Point2& b, const Point2& c);
 //   | cx-dx  cy-dy  (cx-dx)^2+(cy-dy)^2 |
 Sign incircle(const Point2& a, const Point2& b, const Point2& c, const Point2& d);
 
-// Circumcenter; empty result iff a,b,c are collinear.
+// Circumcenter; std::nullopt iff a,b,c are collinear or the center overflows finite double range.
 std::optional<Point2> circumcenter(const Point2& a, const Point2& b, const Point2& c);
 
 // Diagnostics for requirement 9.
@@ -152,7 +161,7 @@ struct EscalationStats { std::uint64_t fast = 0, adaptive = 0, exact = 0; };
 const EscalationStats& escalation_stats();   // thread-local counters
 void reset_escalation_stats();
 
-// Thread-local predicate-mode toggle (R13) consumed by spec 08 R6 (--robust vs --fast).
+// Thread-local predicate-mode toggle (R14) consumed by spec 08 R6 (--robust vs --fast).
 // Default false (full adaptive + exact escalation).
 void set_fast_only(bool enabled);
 bool fast_only();
@@ -167,12 +176,16 @@ std::vector<Point2> dedup(std::vector<Point2> sites, int& removed_out);         
 // Simulation-of-Simplicity total order on site indices, used to break incircle/orient2d ties.
 int sos_compare(int site_i, int site_j, const std::vector<Point2>& sites);           // R12
 
+// Shared cocircular diagonal selector for cyclic CCW quad (a,b,c,d): returns true iff (a,c) wins.
+bool cocircular_diagonal_uses_ac(int a, int b, int c, int d,
+                                 const std::vector<Point2>& sites);                  // R13
+
 }  // namespace geo::degeneracy
 ```
 
 Internal structure (Shewchuk, 1997):
 - **Stage A (fast):** compute the determinant in plain `double`; if `fast_only()` is `true`, return
-  `sign(det)` immediately (R13). Otherwise compare `|det|` to `errbound = C * (sum of absolute
+  `sign(det)` immediately (R14). Otherwise compare `|det|` to `errbound = C * (sum of absolute
   value terms)`. If `|det| > errbound`, return `sign(det)`.
 - **Stage B (adaptive):** recompute using non-overlapping floating-point **expansions** (`two_sum`,
   `two_product`, `expansion_sum`, `estimate`) to progressively tighter error bounds.
@@ -201,7 +214,7 @@ Internal structure (Shewchuk, 1997):
 - `buildFailsIfFpContractEnabled (R10)` — compile-flag guard test.
 - `dedupRemovesExactDuplicatesReportsCount (R11)` — cover empty, single, all-same, order preservation.
 - `sosCompareIsTotalOrderAndDeterministic (R12)` — check reflexivity (`0`), antisymmetry, transitivity.
-- `fastOnlyToggleSkipsEscalation_andRestoresExact (R13)` — verify `adaptive == exact == 0` when enabled.
+- `fastOnlyToggleSkipsEscalation_andRestoresExact (R14)` — verify `adaptive == exact == 0` when enabled.
 
 ## Constraints
 - Dependencies: none — root spec; every other spec depends on it.

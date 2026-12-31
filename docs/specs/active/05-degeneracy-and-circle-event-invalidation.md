@@ -40,10 +40,11 @@ campaign.
    arc-generation handle (or event-level invalidation) and recompute it under spec-04 R9.
 2. WHEN a popped circle event's `arc_generation` does not match the arc's current generation (or
    the arc no longer exists), THE SYSTEM SHALL discard it as stale and record no Voronoi vertex.
-3. WHEN four or more sites are exactly cocircular (`geo::incircle == 0`), THE SYSTEM SHALL break
-   the tie using the shared `geo::degeneracy::sos_compare` (spec 01) and emit a zero-length
-   degenerate Voronoi dual edge separating the two faces across each selected diagonal, so
-   `dcel::to_triangulation::dual_edges` produces the exact same edge set as the oracle (OC-3).
+3. WHEN four or more sites are exactly cocircular (`geo::incircle == 0`), THE SYSTEM SHALL select
+   the diagonal using the shared `geo::degeneracy::cocircular_diagonal_uses_ac` rule (spec 01 R13,
+   built on `sos_compare`) and emit a zero-length degenerate Voronoi dual edge separating the two
+   faces across each selected diagonal, so `dcel::to_triangulation::dual_edges` produces the exact
+   same edge set as the oracle (OC-3).
 4. WHEN three or more sites are collinear (`geo::orient2d == 0`), THE SYSTEM SHALL handle them
    without dividing by zero, and WHEN all sites are collinear THE SYSTEM SHALL return
    `BuildResult::Status::AllCollinear` (declared in spec 04's `fortune.hpp`) consistently with the
@@ -68,8 +69,11 @@ campaign.
 ## Failure Modes & Edge Cases
 1. WHEN a stale circle event is popped for an already-deleted arc, THE SYSTEM SHALL skip it cleanly
    without dereferencing missing storage or emitting a phantom Voronoi vertex.
-2. WHEN all deduplicated sites are collinear or fewer than `3` remain after dedup, THE SYSTEM SHALL
-   return an empty diagram with matching status rather than dividing by zero or looping.
+2. WHEN all deduplicated sites are collinear (`Status::AllCollinear`) or fewer than `3` remain
+   after dedup (`Status::TooFewPoints`), THE SYSTEM SHALL return the matching `BuildResult::status`
+   and `duplicates_removed`. Callers that still need to clip degenerate `n == 1` or `n == 2` inputs
+   pass the original `sites` vector into `fortune::clip::clip_to_box(sites, diagram, box)` (spec 06)
+   so whole-box and two-cell bisector diagrams remain representable.
 3. WHEN `3+` sites share the exact maximal `y`, THE SYSTEM SHALL insert all topmost sites into the
    initial flat front ordered by `x` with vertical bisector breakpoints.
 4. WHEN a newly adjacent triple created by deleting a middle arc is diverging (`orient2d >= 0`),
@@ -97,10 +101,11 @@ Key mechanisms:
   its adjacent `(left, middle, right)` triple changes (including splits of a neighboring arc during
   a site event), then recompute pending circle events for affected surviving arcs. Skip stale popped
   events without heap decrease-key.
-- **Shared tie-break & cocircular diagonals:** import `geo::degeneracy::{dedup, sos_compare}` from
-  spec 01 so Fortune's and Bowyer–Watson agree on every cocircular/duplicate case by construction.
-  For cocircular polygons sharing one Voronoi vertex, emit zero-length degenerate dual edges for
-  the SoS-selected diagonals so `dual_edges` matches the oracle edge-for-edge (OC-3).
+- **Shared tie-break & cocircular diagonals:** import `geo::degeneracy::{dedup, sos_compare,
+  cocircular_diagonal_uses_ac}` from spec 01 so Fortune's and Bowyer–Watson select the exact same
+  diagonal on every cocircular polygon by construction. For cocircular polygons sharing one Voronoi
+  vertex, emit zero-length degenerate dual edges for the selected diagonals so `dual_edges` matches
+  the oracle edge-for-edge (OC-3).
 - **Result metadata:** populate `BuildResult::duplicates_removed` and `BuildResult::status`
   (`Ok`, `TooFewPoints`, `AllCollinear`) declared in spec 04's `src/fortune/fortune.hpp`.
 - **Initial front:** handle empty beach line and multiple equal-topmost-`y` sites explicitly.

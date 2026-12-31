@@ -94,6 +94,7 @@ struct HalfEdge {
     HalfEdgeId  prev          = -1;
     FaceId      incident_face = -1;   // the Voronoi cell (site) to the left
     bool        is_ray        = false;// unbounded: target (origin of twin) is null
+    bool        active        = true; // false after remove_edge() tombstone
     geo::Point2 ray_dir       = {0.0, 0.0}; // non-zero outward direction when is_ray == true
 };
 struct Face     { int site_index = -1; HalfEdgeId a_boundary = -1; };
@@ -102,6 +103,12 @@ class Dcel {
 public:
     VertexId   add_vertex(const geo::Point2& p);
     HalfEdgeId make_edge(VertexId u, VertexId v, FaceId left, FaceId right);
+    HalfEdgeId make_ray(VertexId u, const geo::Point2& dir, FaceId left, FaceId right);
+    void       set_origin(HalfEdgeId h, VertexId v);
+    void       set_target(HalfEdgeId h, VertexId v);
+    void       set_ray_dir(HalfEdgeId h, const geo::Point2& dir);
+    void       remove_edge(HalfEdgeId h);   // tombstones h and twin(h) without invalidating IDs
+    bool       is_active(HalfEdgeId h) const;
     void       link_next(HalfEdgeId a, HalfEdgeId b);
     FaceId     add_face(int site_index);
 

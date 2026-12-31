@@ -21,8 +21,10 @@ whose boundary cells are closed along the box.
 
 ## Invariants
 1. Clipping is a strict post-pass: it never modifies how the sweep runs.
-2. The Delaunay dual (`dcel::to_triangulation::dual_edges`) before and after clipping is identical
-   to the oracle's `edge_set()` (OC-3).
+2. When using the vertex-enclosing box returned by `bounding_box(sites, diagram)`, the Delaunay
+   dual (`dcel::to_triangulation::dual_edges`) before and after clipping is identical to the
+   oracle's `edge_set()` (OC-3). Tight caller-supplied boxes that drop exterior edges preserve only
+   subset adjacency.
 3. No `is_ray` half-edge remains unresolved (null target) after `clip_to_box`.
 
 ## Requirements
@@ -46,8 +48,10 @@ whose boundary cells are closed along the box.
    over the fully bounded diagram.
 7. WHEN a box corner falls inside a single Voronoi cell, THE SYSTEM SHALL assign that corner to the
    nearest site's cell boundary.
-8. WHEN the clipped diagram's Delaunay dual is compared to the oracle, THE SYSTEM SHALL match
-   edge-for-edge (OC-3).
+8. WHEN clipping uses the vertex-enclosing box `bounding_box(sites, diagram)`, THE SYSTEM SHALL
+   preserve the Delaunay dual edge-for-edge against `oracle::triangulate(sites).tri.edge_set()`
+   (OC-3). Tight caller-supplied boxes may drop exterior edges and are validated for geometric
+   boundary closure only.
 9. WHEN a single isolated cluster or whole-box cell is clipped, THE SYSTEM SHALL produce a valid
    closed diagram with no dangling rays and no `NaN` intersections.
 10. WHEN a ray is parallel to a box edge or passes through a box corner, THE SYSTEM SHALL resolve
@@ -67,8 +71,8 @@ whose boundary cells are closed along the box.
 1. All unit tests in `clip_test` pass, covering parallel rays, corner hits, and exterior segments.
 2. `dcel::validate::check` returns `ok = true` (including Euler) on clipped random and degenerate
    diagrams.
-3. `dcel::to_triangulation::dual_edges(clipped)` matches `oracle::triangulate(sites).edge_set()`
-   (OC-3).
+3. `dcel::to_triangulation::dual_edges(clipped)` matches `oracle::triangulate(sites).tri.edge_set()`
+   (OC-3) when clipped to `bounding_box(sites, diagram)`.
 
 ## Design
 ```cpp
@@ -86,7 +90,7 @@ std::optional<geo::Point2> ray_box_intersection(const geo::Point2& origin,
 std::optional<std::pair<geo::Point2,geo::Point2>>
     clip_segment(geo::Point2 a, geo::Point2 b, const Box&);
 
-void clip_to_box(dcel::Dcel& diagram, const Box& box);
+void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, const Box& box);
 
 }  // namespace fortune::clip
 ```

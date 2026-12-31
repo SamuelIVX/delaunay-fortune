@@ -54,7 +54,7 @@ site events and circle events. Output is emitted incrementally into the spec-03 
    `dcel::validate::check` for its bounded portion.
 8. WHEN Fortune's DCEL is converted via `dcel::to_triangulation::dual_edges` and compared to the
    oracle on `10,000` random general-position inputs (`n = 4..2,000`), THE SYSTEM SHALL match
-   edge-for-edge (`oracle::checks::same_triangulation == true`).
+   edge-for-edge (`oracle::checks::same_edge_set(dual_edges(res.diagram), oracle_res.tri.edge_set()) == true`).
 9. WHEN a new triple `(left, middle, right)` becomes adjacent, THE SYSTEM SHALL enqueue a circle
    event ONLY IF (a) `geo::orient2d(left, middle, right) == Sign::Negative` (converging breakpoints)
    AND (b) the circumcircle's lowest point lies below the current sweepline.
@@ -75,8 +75,11 @@ site events and circle events. Output is emitted incrementally into the spec-03 
    zero.
 3. WHEN `EventQueue::pop()` is called on an empty queue, THE SYSTEM SHALL fail clearly (assert or
    precondition check) rather than reading out of bounds.
-4. WHEN `circumcenter` returns `std::nullopt` for a triple (collinear or finite-`double` overflow
-   per spec 01 R7), THE SYSTEM SHALL NOT enqueue a circle event.
+4. WHEN `circumcenter` returns `std::nullopt` for a collinear triple (`orient2d == 0`), THE SYSTEM
+   SHALL NOT enqueue a circle event. WHEN `circumcenter` returns `std::nullopt` because a
+   convergent triple's circumcenter overflows finite `double` (spec 01 R7), `build()` SHALL abort
+   safely and return `BuildResult::Status::UnsupportedOverflow` rather than silently omitting the
+   Voronoi vertex and corrupting the dual.
 
 ## Acceptance Criteria
 1. All unit tests in `fortune_core_test` pass for both BST and linked-list beach lines.
@@ -131,12 +134,14 @@ public:
     std::vector<ArcSnapshot> snapshot(double sweep_y) const;
 };
 
+using SnapshotCallback = std::function<void(double sweep_y, const std::vector<ArcSnapshot>&)>;
+
 struct BuildResult {
     dcel::Dcel diagram;
     int duplicates_removed = 0;
-    enum class Status { Ok, TooFewPoints, AllCollinear } status = Status::Ok;
+    enum class Status { Ok, TooFewPoints, AllCollinear, UnsupportedOverflow } status = Status::Ok;
 };
-BuildResult build(std::vector<geo::Point2> sites);
+BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot = nullptr);
 
 }  // namespace fortune
 ```

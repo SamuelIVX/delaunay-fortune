@@ -39,19 +39,27 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
    `reports/failures/` for replay and fail the campaign.
 3. WHEN the degeneracy matrix runs, THE SYSTEM SHALL execute square grid, hex grid, single
    cocircular ring, concentric rings, collinear run, all-collinear, exact duplicates, near
-   duplicates, two-topmost-y ties, and three-topmost-y ties, recording pass/fail per category.
+   duplicates, two-topmost-y ties, and three-topmost-y ties, recording pass/fail per category:
+   `Status::Ok` categories pass iff `oracle::checks::same_edge_set(dual_edges, oracle_res.tri.edge_set())`
+   is `true`, and `AllCollinear`/`TooFewPoints` categories pass iff both `status` and
+   `duplicates_removed` match the oracle.
 4. WHEN the performance study runs, THE SYSTEM SHALL time Fortune's and the oracle over
    `n in {10, 100, 1k, 10k, 100k, 1M}` (oracle capped where impractical) on uniform and clustered
    distributions, `>= 5` trials each, reporting median, p05, and p95.
-5. WHEN timing data is fit, THE SYSTEM SHALL report the actual measured log-log slope and
-   `t/(n log n)` ratio for Fortune's and the oracle; if measured slopes diverge from expected
-   `O(n log n)` / `O(n²)` trends, THE SYSTEM SHALL mark the fit as **inconclusive** or **failed**
-   rather than forcing a claim of consistency.
-6. WHEN `--robust` vs `--fast` runs, THE SYSTEM SHALL use spec 01's `geo::set_fast_only(bool)`
-   toggle to exhibit at least one concrete input where plain-`double` predicates fail (mismatch,
-   crash, or invalid output) and adaptive predicates match the oracle.
-7. WHEN the report is generated, THE SYSTEM SHALL emit a single Markdown file embedding all tables,
-   the growth fit, the robust-vs-fast case, the honest practice caveat, and optionally a spec-07 SVG.
+5. WHEN timing data is fit over `n >= 1,000` (excluding small-`n` warm-up noise), THE SYSTEM SHALL
+   report the actual measured log-log OLS slope and `t/(n log2 n)` coefficient of variation (CV).
+   Verdict rule: Fortune's is **consistent** iff slope is in `[0.85, 1.25]` and CV `<= 0.35`,
+   **failed** if slope `> 1.5`, otherwise **inconclusive**; Oracle (clustered) is **consistent** iff
+   slope is in `[1.75, 2.25]`, **failed** if slope `< 1.5`, otherwise **inconclusive**.
+6. WHEN `--robust` vs `--fast` runs, THE SYSTEM SHALL first compute and retain the oracle result
+   with `geo::set_fast_only(false)` (robust mode), then run Fortune's with `geo::set_fast_only(true)`
+   and again with `false` (restoring `false` via RAII guard), exhibiting at least one concrete
+   input where `--fast` fails (mismatch, crash, or invalid output) while `--robust` matches the
+   oracle.
+7. WHEN the report is generated, THE SYSTEM SHALL emit a single Markdown file embedding the
+   campaign seed and generator configuration (for both passing and failing runs), all tables, the
+   growth fit and verdict, the robust-vs-fast case, the honest practice caveat, and optionally a
+   spec-07 SVG.
 8. WHEN regenerated from the same seeds and machine, THE SYSTEM SHALL reproduce correctness results
    identically.
 9. WHEN run in CI, THE SYSTEM SHALL support a reduced count flag (e.g. `100k`) so it fits CI time
@@ -83,7 +91,12 @@ namespace evidence {
 
 struct Generator { std::string name; std::function<std::vector<geo::Point2>(std::mt19937&)> gen; };
 
-struct FuzzResult { std::uint64_t runs=0, mismatches=0; std::vector<std::string> failure_paths; };
+struct FuzzResult {
+    std::uint64_t seed = 0;
+    std::vector<std::string> generators;
+    std::uint64_t runs = 0, mismatches = 0;
+    std::vector<std::string> failure_paths;
+};
 FuzzResult run_fuzz(const std::vector<Generator>&, std::uint64_t count, std::uint64_t seed);
 
 struct MatrixRow { std::string category; bool passed; std::string note; };
@@ -102,7 +115,7 @@ std::string generate_report(const FuzzResult&, const std::vector<MatrixRow>&,
 ```
 
 ## Current State
-- Specs 01–07 are specified, including `geo::set_fast_only(bool)` added to spec 01 (R13) to close
+- Specs 01–07 are specified, including `geo::set_fast_only(bool)` added to spec 01 (R14) to close
   the robust-vs-fast seam gap. `[assumed]` Falsified if any upstream spec is not merged first.
 - No benchmark or report code exists. `[verified]` `bench/`, `test/evidence/`, `reports/` are empty.
 - Peak RSS units differ between macOS (`mach_task_basic_info` / `ru_maxrss` bytes) and Linux

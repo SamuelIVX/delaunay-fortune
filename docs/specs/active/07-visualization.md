@@ -34,9 +34,10 @@ and circle events). Serves as both the shareable visual artifact and a debugging
    and site as SVG.
 3. WHEN both layers are requested, THE SYSTEM SHALL overlay Voronoi and Delaunay in visually
    distinct styles so duality is legible.
-4. WHEN `opts.beachline` (a `BeachLine::snapshot(sweep_y)`) and `opts.beachline_y` are supplied,
-   THE SYSTEM SHALL draw the parabolic arcs and sweepline as a debug overlay (without attempting to
-   reconstruct arcs from the clipped DCEL).
+4. WHEN `opts.beachline` (captured from a live sweep via `fortune::build`'s optional
+   `SnapshotCallback` in spec 04) and `opts.beachline_y` are supplied, THE SYSTEM SHALL draw the
+   parabolic arcs and sweepline as a debug overlay (without attempting to reconstruct arcs from the
+   clipped DCEL).
 5. WHEN circle-event and site-event points are supplied, THE SYSTEM SHALL mark them distinctly.
 6. WHEN `tools/render_main` is run with a sites file and output path, THE SYSTEM SHALL write the
    image and exit `0`; on malformed input it SHALL print a diagnostic and exit non-zero.
@@ -45,19 +46,22 @@ and circle events). Serves as both the shareable visual artifact and a debugging
 8. WHEN coordinates map to image space, THE SYSTEM SHALL preserve aspect ratio and fit the bounding
    box within the canvas with configurable padding.
 9. WHEN run twice with identical inputs/options, THE SYSTEM SHALL emit byte-for-byte identical SVG.
-10. WHEN Voronoi and Delaunay layers are overlaid from the same input, THE SYSTEM SHALL satisfy
-    dual adjacency (each Delaunay edge corresponds to a Voronoi edge separating its two endpoint
-    sites). Geometric crossing is required only for bounded interior edges whose dual vertices lie on
-    opposite sides of the Delaunay segment — hull rays on obtuse triangles (e.g.
-    `(0,0),(2,0),(1,0.1)`) extend outward without crossing the Delaunay edge.
+10. WHEN Voronoi and Delaunay layers are overlaid from a diagram clipped to the vertex-enclosing
+    box `bounding_box(sites, diagram)`, THE SYSTEM SHALL satisfy full dual adjacency (each Delaunay
+    edge corresponds to a Voronoi edge separating its two endpoint sites). For tight caller-supplied
+    boxes that drop exterior edges, every retained Voronoi edge must map to an oracle Delaunay
+    edge (subset adjacency). Geometric crossing is required only for bounded interior edges whose
+    dual vertices lie on opposite sides of the Delaunay segment — hull rays on obtuse triangles
+    (e.g. `(0,0),(2,0),(1,0.1)`) extend outward without crossing the Delaunay edge.
 
 ## Failure Modes & Edge Cases
 1. WHEN `tools/render_main` receives a missing file, unreadable path, non-numeric coordinate, or
    unwritable output path, THE SYSTEM SHALL print a clear diagnostic to `stderr` and exit non-zero.
 2. WHEN `world` box has zero width or height, `fit()` SHALL avoid division by zero and center the
    points safely inside the padded viewport.
-3. WHEN an empty diagram is passed to `render_voronoi` or `render_delaunay`, THE SYSTEM SHALL emit
-   a valid minimal SVG containing the box (no crash or NaN coordinates).
+3. WHEN an empty diagram is passed to `render_voronoi` or `render_delaunay`, THE SYSTEM SHALL fall
+   back to the default unit box `Box{0.0, 0.0, 1.0, 1.0}` and emit a valid minimal SVG containing
+   the box (no crash or NaN coordinates).
 4. WHEN `beachline_y` equals an arc's focus `y`, parabola sampling SHALL render the vertical ray
    without dividing by zero.
 

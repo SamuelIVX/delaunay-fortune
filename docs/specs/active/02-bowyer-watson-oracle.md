@@ -46,15 +46,18 @@ diff-tests Fortune's output against this.
    super-triangle vertices before returning.
 4. WHEN the global Delaunay check runs on the output, THE SYSTEM SHALL confirm that no site lies
    strictly inside any triangle's circumcircle (`incircle <= 0` for every `(triangle, site)` pair).
-5. WHEN the output is checked against Euler's formula for a planar triangulation, THE SYSTEM SHALL
-   satisfy `V − E + F = 2` (counting the outer face), verified by `checks::euler_holds`.
+5. WHEN a connected triangulation (`Status::Ok`) is checked against Euler's formula for a planar
+   triangulation, THE SYSTEM SHALL satisfy `V − E + F = 2` (counting the outer face), verified by
+   `checks::euler_holds`. Empty results (`TooFewPoints`, `AllCollinear`) are verified by status
+   rather than the connected-mesh formula.
 6. WHEN the input contains a regular grid, points on a common circle, collinear runs, or duplicate
    sites, THE SYSTEM SHALL produce a valid triangulation (or, for all-collinear input, report
    `Status::AllCollinear`) without crashing, looping, or emitting a non-planar mesh.
 7. WHEN duplicate input sites are present, THE SYSTEM SHALL deduplicate them via
    `geo::degeneracy::dedup` before triangulating and report `duplicates_removed`.
-8. WHEN cocircular sites make the triangulation non-unique, THE SYSTEM SHALL apply
-   `geo::degeneracy::sos_compare` so that the same input always yields the same triangulation.
+8. WHEN cocircular sites make the triangulation non-unique, THE SYSTEM SHALL apply the shared
+   `geo::degeneracy::cocircular_diagonal_uses_ac` (built on `sos_compare`, spec 01) so that the
+   same input always yields the exact same diagonal as Fortune's (spec 05).
 9. WHEN two `Triangulation` values are compared with `checks::same_triangulation(a, b)`, THE SYSTEM
    SHALL return `true` iff they contain the identical unordered set of undirected edges.
 10. WHEN `n < 3` or all sites are collinear, THE SYSTEM SHALL return an empty triangulation and
@@ -70,9 +73,10 @@ diff-tests Fortune's output against this.
    randomly flipping edges.
 4. WHEN a site lies exactly on a boundary edge of a cavity triangle, THE SYSTEM SHALL produce no
    zero-area (degenerate collinear) triangles in the final output.
-5. WHEN the super-triangle is sized from a huge or tiny bounding box, THE SYSTEM SHALL scale the
-   margin from the box extent (with a non-zero minimum) so no real site falls outside the
-   super-triangle.
+5. WHEN sites lie outside the supported finite coordinate domain (`|x|, |y| > 1e75`), THE SYSTEM
+   SHALL return `Status::UnsupportedOverflow` with empty `tris` rather than constructing a
+   non-enclosing or overflowing super-triangle. Within the supported domain, the super-triangle
+   vertices scale strictly outside the bounding box in finite `double`.
 
 ## Acceptance Criteria
 1. All unit tests in `bowyer_watson_test` pass, including empty/too-few/all-collinear/duplicate
@@ -95,19 +99,22 @@ struct Triangulation {
     std::set<std::pair<int,int>> edge_set() const;   // normalized (min,max)
 };
 
+using EdgeSet = std::set<std::pair<int,int>>;
+
 struct BuildResult {
     Triangulation tri;
     int duplicates_removed = 0;
-    enum class Status { Ok, TooFewPoints, AllCollinear } status = Status::Ok;
+    enum class Status { Ok, TooFewPoints, AllCollinear, UnsupportedOverflow } status = Status::Ok;
 };
 
 BuildResult triangulate(std::vector<geo::Point2> sites);
 
 namespace checks {
     bool delaunay_empty_circumcircles(const Triangulation&);   // R4
-    bool euler_holds(const Triangulation&);                    // R5
+    bool euler_holds(const Triangulation&);                    // R5 (Status::Ok only)
+    bool same_edge_set(const EdgeSet& a, const EdgeSet& b);    // R9 (direct edge-set equality)
     bool same_triangulation(const Triangulation& a,
-                            const Triangulation& b);           // R9 (edge-set equality)
+                            const Triangulation& b);           // R9 (delegates to same_edge_set)
 }
 
 }  // namespace oracle
