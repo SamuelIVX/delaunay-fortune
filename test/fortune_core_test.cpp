@@ -71,6 +71,15 @@ void test_breakpoint_roots_and_equal_y() {
     // Site directly on sweepline -> vertical ray at that site's x.
     const double xv = fortune::breakpoint::x_of({1.0, 5.0}, {4.0, 2.0}, 2.0);
     check(xv == 4.0, "breakpoint right focus on sweepline");
+
+    // Translated large-x configuration: fl=(1e9,2), fr=(1e9,1), sweep_y=0 -> 1e9 - sqrt(2).
+    const double xt = fortune::breakpoint::x_of({1e9, 2.0}, {1e9, 1.0}, 0.0);
+    check(std::fabs(xt - (1e9 - std::sqrt(2.0))) < 1e-6, "breakpoint translated frame precision");
+
+    // Distinct heights whose sweep distances round equal: returns finite ~0.5, not -inf.
+    const double xe = fortune::breakpoint::x_of({0.0, 1.0}, {1.0, 1.0 + std::ldexp(1.0, -52)}, -1.0);
+    check(std::isfinite(xe) && std::fabs(xe - 0.5) < 1e-12,
+          "breakpoint equal rounded sweep distance");
 }
 
 void test_circle_vertex_and_snapshot_callback() {
@@ -105,6 +114,40 @@ void test_circle_vertex_and_snapshot_callback() {
     check(oracle::checks::same_edge_set(dcel::to_triangulation::dual_edges(res.diagram),
                                         ora.tri.edge_set()),
           "triangle dual matches oracle");
+
+    // Verify ray between (0,0) and (1,0) extends downward (ray_dir.y < 0).
+    bool found_down_ray = false;
+    for (const auto& he : res.diagram.half_edges()) {
+        if (he.active && he.is_ray && he.incident_face == 0 &&
+            res.diagram.half_edges()[static_cast<std::size_t>(he.twin)].incident_face == 1) {
+            if (he.ray_dir.y < 0.0) {
+                found_down_ray = true;
+            }
+        }
+    }
+    check(found_down_ray, "ray between (0,0) and (1,0) extends downward");
+
+    // Top-site tie regression: {{-1,1},{1,1},{0,0}} -> ray between top sites extends upward.
+    auto top_res = fortune::build({{-1.0, 1.0}, {1.0, 1.0}, {0.0, 0.0}});
+    bool found_up_ray = false;
+    for (const auto& he : top_res.diagram.half_edges()) {
+        if (he.active && he.is_ray && he.origin != -1 && he.incident_face == 0 &&
+            top_res.diagram.half_edges()[static_cast<std::size_t>(he.twin)].incident_face == 1) {
+            if (he.ray_dir.y > 0.0) {
+                found_up_ray = true;
+            }
+        }
+    }
+    check(found_up_ray, "top-site ray extends upward after origin attached");
+
+    // Bounded interior face traversal regression: site (0,1) in {{-2,0},{2,0},{0,3},{0,1}}.
+    auto bnd_res = fortune::build({{-2.0, 0.0}, {2.0, 0.0}, {0.0, 3.0}, {0.0, 1.0}});
+    int bnd_edges = 0;
+    for (dcel::HalfEdgeId h : bnd_res.diagram.face_cycle(3)) {
+        (void)h;
+        ++bnd_edges;
+    }
+    check(bnd_edges == 3, "bounded interior Voronoi face has 3 linked edges");
 }
 
 void test_diverging_triple_and_bst_vs_list() {

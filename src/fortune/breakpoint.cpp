@@ -26,28 +26,31 @@ double x_of(const geo::Point2& fl, const geo::Point2& fr, double sweep_y) {
     if (dry == 0.0) {
         return fr.x;
     }
-    // Equal focus heights: linear vertical bisector.
-    if (fl.y == fr.y) {
+    // Equal focus heights or sweep distances that round equal: vertical bisector at midpoint.
+    if (fl.y == fr.y || dly == dry) {
         return 0.5 * (fl.x + fr.x);
     }
 
-    // General case: solve Q(x) = f_L(x) - f_R(x) = A x^2 + B x + C = 0.
-    // Picking (-B + sqrt(disc)) / (2A) always selects the root where Q'(x) > 0, i.e. the
-    // transition from f_L below f_R (left) to f_R below f_L (right), for both A > 0 and A < 0.
-    const double af = 1.0 / (2.0 * dly);
-    const double bf = 1.0 / (2.0 * dry);
-    const double a = af - bf;
-    const double b = -2.0 * (af * fl.x - bf * fr.x);
-    const double c = af * (fl.x * fl.x + fl.y * fl.y - sweep_y * sweep_y) -
-                     bf * (fr.x * fr.x + fr.y * fr.y - sweep_y * sweep_y);
+    // Multiply Q(x') by 2*dly*dry (> 0) so Q'(x') still has the same sign:
+    //   P(x') = a*x'^2 + b*x' + c, where a = dry - dly, b = 2*dx*dly,
+    //   c = dly*(dly*dry - dx*dx - dry*dry).
+    const double dx = fr.x - fl.x;
+    const double a = dry - dly;
+    const double b = 2.0 * dx * dly;
+    const double c = dly * (dly * dry - dx * dx - dry * dry);
 
+    // Multiply Q(x') by 2*dly*dry (> 0) so Q'(x') still has the same sign:
+    //   P(x') = a*x'^2 + b*x' + c, where a = dry - dly.
+    // The breakpoint transitioning from fl below fr (left) to fr below fl (right) has P'(x') > 0,
+    // which is always x' = (-b + sqrt(disc)) / (2*a).
     const double disc = b * b - 4.0 * a * c;
-    const double root = (-b + std::sqrt(std::max(0.0, disc))) / (2.0 * a);
-    if (!std::isfinite(root)) {
+    const double sq = std::sqrt(std::max(0.0, disc));
+    const double x_local = (-b + sq) / (2.0 * a);
+    if (!std::isfinite(x_local)) {
         return a > 0.0 ? std::numeric_limits<double>::infinity()
                        : -std::numeric_limits<double>::infinity();
     }
-    return root;
+    return fl.x + x_local;
 }
 
 }  // namespace fortune::breakpoint
