@@ -23,7 +23,7 @@ struct Vertex {
 struct HalfEdge {
     VertexId origin = -1;
     HalfEdgeId twin = -1;
-    HalfEdgeId next = -1;           // CCW around incident_face
+    HalfEdgeId next = -1;  // CCW around incident_face
     HalfEdgeId prev = -1;
     FaceId incident_face = -1;      // Voronoi cell (site) to the left
     bool is_ray = false;            // unbounded: target (origin of twin) is -1
