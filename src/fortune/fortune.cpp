@@ -104,63 +104,12 @@ geo::Point2 ray_direction(const geo::Point2& fl, const geo::Point2& fr) {
     return geo::Point2{fr.y - fl.y, fl.x - fr.x};
 }
 
-// Orient every finite Voronoi segment CCW around its left site (which simultaneously orients
-// its twin CCW around the right site), then link consecutive incident half-edges per face.
-void link_face_cycles(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites) {
+// Link consecutive active half-edges per face directly by matching finite vertex IDs.
+// Beach-line ordering already ensures every finite edge and ray has exact CCW orientation.
+void link_face_cycles(dcel::Dcel& diagram) {
     const auto& hedges = diagram.half_edges();
     const auto& faces = diagram.faces();
-    const auto& verts = diagram.vertices();
 
-    // 1. Canonical CCW orientation for every active finite edge AND ray pair.
-    for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
-        const dcel::HalfEdgeId tw = diagram.twin(h);
-        if (tw == -1 || h > tw || !diagram.is_active(h)) {
-            continue;
-        }
-        const dcel::VertexId u = diagram.origin(h);
-        const dcel::VertexId v = diagram.target(h);
-        const dcel::FaceId fl = hedges[static_cast<std::size_t>(h)].incident_face;
-        const dcel::FaceId fr = hedges[static_cast<std::size_t>(tw)].incident_face;
-        if (fl < 0 || fl >= static_cast<dcel::FaceId>(faces.size()) || fr < 0 ||
-            fr >= static_cast<dcel::FaceId>(faces.size())) {
-            continue;
-        }
-        const int sil = faces[static_cast<std::size_t>(fl)].site_index;
-        const int sir = faces[static_cast<std::size_t>(fr)].site_index;
-        if (sil < 0 || sil >= static_cast<int>(sites.size()) || sir < 0 ||
-            sir >= static_cast<int>(sites.size())) {
-            continue;
-        }
-        const geo::Point2& sl = sites[static_cast<std::size_t>(sil)];
-        const geo::Point2& sr = sites[static_cast<std::size_t>(sir)];
-
-        if (u != -1 && v != -1) {
-            const geo::Point2& pu = verts[static_cast<std::size_t>(u)].pos;
-            const geo::Point2& pv = verts[static_cast<std::size_t>(v)].pos;
-            if (geo::orient2d(sl, pu, pv) == geo::Sign::Negative) {
-                diagram.set_origin(h, v);
-                diagram.set_target(h, u);
-            }
-        } else if (u != -1 || v != -1) {
-            // Exactly one finite endpoint (ray): find outward unit-ish direction perpendicular to
-            // (sl -> sr). If outgoing half-edge has site `s_left` on its RIGHT, swap endpoints.
-            const dcel::HalfEdgeId out_he = (u != -1) ? h : tw;
-            const dcel::HalfEdgeId in_he = (u != -1) ? tw : h;
-            const geo::Point2& s_left = (u != -1) ? sl : sr;
-            const geo::Point2& dir = hedges[static_cast<std::size_t>(out_he)].ray_dir;
-            const geo::Point2& pv = verts[static_cast<std::size_t>(diagram.origin(out_he))].pos;
-            const geo::Point2 ahead{pv.x + dir.x, pv.y + dir.y};
-            if (geo::orient2d(s_left, pv, ahead) == geo::Sign::Negative) {
-                const dcel::VertexId vid = diagram.origin(out_he);
-                diagram.set_origin(out_he, -1);
-                diagram.set_origin(in_he, vid);
-                diagram.set_ray_dir(in_he, dir);
-                diagram.set_ray_dir(out_he, geo::Point2{-dir.x, -dir.y});
-            }
-        }
-    }
-
-    // 2. Bucket active half-edges by incident face and link matching endpoints in CCW order.
     std::vector<std::vector<dcel::HalfEdgeId>> buckets(faces.size());
     for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
         if (!diagram.is_active(h)) {
@@ -177,38 +126,6 @@ void link_face_cycles(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites
         if (list.size() < 2) {
             continue;
         }
-        // Ensure every ray incident to a finite segment matches its endpoint polarity
-        // (incoming finite segment -> outgoing ray; outgoing finite segment -> incoming ray).
-        for (dcel::HalfEdgeId h : list) {
-            if (!diagram.half_edges()[static_cast<std::size_t>(h)].is_ray) {
-                continue;
-            }
-            const dcel::HalfEdgeId tw = diagram.twin(h);
-            const dcel::VertexId u = diagram.origin(h);
-            const dcel::VertexId v = diagram.target(h);
-            if (u == -1 && v != -1) {
-                // Incoming ray into `v`: if a finite edge on this face also ends at `v`, swap.
-                bool finite_ends_at_v = false;
-                for (dcel::HalfEdgeId other : list) {
-                    if (other != h &&
-                        !diagram.half_edges()[static_cast<std::size_t>(other)].is_ray &&
-                        diagram.target(other) == v) {
-                        finite_ends_at_v = true;
-                        break;
-                    }
-                }
-                if (finite_ends_at_v && tw != -1) {
-                    const geo::Point2 d_h =
-                        diagram.half_edges()[static_cast<std::size_t>(h)].ray_dir;
-                    diagram.set_origin(tw, -1);
-                    diagram.set_origin(h, v);
-                    diagram.set_ray_dir(h, geo::Point2{-d_h.x, -d_h.y});
-                    diagram.set_ray_dir(tw, d_h);
-                }
-            }
-        }
-
-        // Link edges directly by matching finite vertex IDs (exact for any cell aspect ratio).
         std::unordered_map<dcel::VertexId, dcel::HalfEdgeId> out_at;
         out_at.reserve(list.size());
         for (dcel::HalfEdgeId h : list) {
@@ -363,21 +280,21 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
             const dcel::VertexId vid = res.diagram.add_vertex(e.center);
 
             // Attach the two converging edges to the new Voronoi vertex.
-            // If an initial top-site ray (origin == -1, target == -1) gets its origin here,
-            // its remaining open end extends upward (flip provisional (0,-1) ray_dir).
+            // `e_id` is always the left arc's half-edge.
             auto attach_vertex = [&](dcel::HalfEdgeId e_id) {
                 if (e_id == -1) {
                     return;
                 }
+                const bool unanchored =
+                    res.diagram.origin(e_id) == -1 && res.diagram.target(e_id) == -1;
                 if (res.diagram.origin(e_id) == -1) {
-                    const bool was_unanchored_ray =
-                        res.diagram.half_edges()[static_cast<std::size_t>(e_id)].is_ray &&
-                        res.diagram.target(e_id) == -1;
                     res.diagram.set_origin(e_id, vid);
-                    if (was_unanchored_ray) {
-                        const geo::Point2 cur_dir =
-                            res.diagram.half_edges()[static_cast<std::size_t>(e_id)].ray_dir;
-                        res.diagram.set_ray_dir(e_id, geo::Point2{-cur_dir.x, -cur_dir.y});
+                    if (unanchored) {
+                        res.diagram.set_ray_dir(e_id, geo::Point2{0.0, 1.0});
+                        const dcel::HalfEdgeId tw = res.diagram.twin(e_id);
+                        if (tw != -1) {
+                            res.diagram.set_ray_dir(tw, geo::Point2{0.0, -1.0});
+                        }
                     }
                 } else {
                     res.diagram.set_target(e_id, vid);
@@ -389,13 +306,15 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
             attach_vertex(e_mr);
 
             // Start new dangling edge between left_id and right_id originating at `vid`.
+            // Outgoing ray keeps `fr_id` on its left and `fl_id` on its right.
             const int si_l = bl.arc(left_id).site_index;
             const int si_r = bl.arc(right_id).site_index;
             const geo::Point2 dir = ray_direction(unique[static_cast<std::size_t>(si_l)],
                                                   unique[static_cast<std::size_t>(si_r)]);
             const dcel::FaceId fl_id = site_faces[static_cast<std::size_t>(si_l)];
             const dcel::FaceId fr_id = site_faces[static_cast<std::size_t>(si_r)];
-            const dcel::HalfEdgeId new_e = res.diagram.make_ray(vid, dir, fl_id, fr_id);
+            const dcel::HalfEdgeId new_e =
+                res.diagram.twin(res.diagram.make_ray(vid, dir, fr_id, fl_id));
 
             invalidate_circle_event(left_id, bl);
             invalidate_circle_event(right_id, bl);
@@ -429,21 +348,17 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
                 const auto& fr = unique[static_cast<std::size_t>(si_r)];
                 const geo::Point2 dir = ray_direction(fl, fr);
                 const dcel::HalfEdgeId tw = res.diagram.twin(h);
-                const dcel::FaceId h_face =
-                    res.diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
-                const bool h_is_left = (h_face == site_faces[static_cast<std::size_t>(si_l)]);
-                const geo::Point2 h_dir = h_is_left ? dir : geo::Point2{-dir.x, -dir.y};
-                res.diagram.set_ray_dir(h, h_dir);
+                res.diagram.set_ray_dir(h, geo::Point2{-dir.x, -dir.y});
                 if (tw != -1) {
-                    res.diagram.set_ray_dir(tw, geo::Point2{-h_dir.x, -h_dir.y});
+                    res.diagram.set_ray_dir(tw, dir);
                 }
             }
         }
         cur = nxt;
     }
 
-    // 7. Orient finite edges CCW around incident faces and link boundary cycles.
-    link_face_cycles(res.diagram, unique);
+    // 7. Link consecutive incident half-edges around each face by matching vertex IDs.
+    link_face_cycles(res.diagram);
 
     return res;
 }

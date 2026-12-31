@@ -44,9 +44,19 @@ double x_of(const geo::Point2& fl, const geo::Point2& fr, double sweep_y) {
     const double dx = raw_dx / scale;
     const double sl = dly / scale;
     const double sr = dry / scale;
-    const double a = raw_a / scale;
-    const double b = 2.0 * dx * sl;
-    const double c = -sl * (dx * dx + sr * a);
+    double a = raw_a / scale;
+    double b = 2.0 * dx * sl;
+    double c = -sl * (dx * dx + sr * a);
+
+    // Rescale polynomial coefficients so wildly skewed inputs (e.g. x=2e74, y=1e-100) do not
+    // underflow the discriminant.
+    const double cscale = std::max({std::fabs(a), std::fabs(b), std::fabs(c)});
+    if (cscale == 0.0) {
+        return 0.5 * (fl.x + fr.x);
+    }
+    a /= cscale;
+    b /= cscale;
+    c /= cscale;
 
     const double disc = b * b - 4.0 * a * c;
     const double sq = std::sqrt(std::max(0.0, disc));

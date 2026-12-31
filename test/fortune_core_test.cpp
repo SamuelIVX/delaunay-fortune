@@ -96,6 +96,10 @@ void test_breakpoint_roots_and_equal_y() {
     const double xs = fortune::breakpoint::x_of({0.0, 2.0 * s}, {2.0 * s, s}, 0.0);
     check(std::fabs(xs - (4.0 - std::sqrt(10.0)) * s) < 1e-12 * s,
           "breakpoint small-scale underflow guard");
+
+    // Skewed large-x / tiny-y coordinates (coefficient rescaling before discriminant).
+    const double xsk = fortune::breakpoint::x_of({0.0, 2e-100}, {2e74, 1e-100}, 0.0);
+    check(std::fabs(xsk - 1.171572875e74) < 1e66, "breakpoint skewed discriminant rescaling");
 }
 
 void test_circle_vertex_and_snapshot_callback() {
@@ -193,7 +197,35 @@ void test_circle_vertex_and_snapshot_callback() {
     check(tie_res.status == fortune::BuildResult::Status::Ok && tie_mono,
           "callback sweep_y monotonic on rounding tie");
 
-    // Nearly-equal height pair regression.
+    // Outward ray regression: {{0,0},{4,0},{1,3}} ray between 0 and 2 leaves (2,1) with (-3,1).
+    auto out_res = fortune::build({{0.0, 0.0}, {4.0, 0.0}, {1.0, 3.0}});
+    bool found_out_02 = false;
+    for (const auto& he : out_res.diagram.half_edges()) {
+        if (!he.active || !he.is_ray || he.origin == -1) {
+            continue;
+        }
+        const auto fa = he.incident_face;
+        const auto fb =
+            out_res.diagram.half_edges()[static_cast<std::size_t>(he.twin)].incident_face;
+        if ((fa == 0 && fb == 2) || (fa == 2 && fb == 0)) {
+            if (he.ray_dir.x < 0.0 && he.ray_dir.y > 0.0) {
+                found_out_02 = true;
+            }
+        }
+    }
+    check(found_out_02, "ray between (0,0) and (1,3) points outward (-3,1)");
+
+    // Skewed large-x / tiny-y differential regression.
+    std::vector<geo::Point2> sk_pts = {{8.6e73, 1.3e-101},
+                                       {-6.2e73, 9.3e-101},
+                                       {8.9e73, 5.3e-101},
+                                       {6e72, -3.9e-101}};
+    auto sk_ora = oracle::triangulate(sk_pts);
+    auto sk_fort = fortune::build(sk_pts);
+    check(sk_fort.status == fortune::BuildResult::Status::Ok &&
+              oracle::checks::same_edge_set(dcel::to_triangulation::dual_edges(sk_fort.diagram),
+                                            sk_ora.tri.edge_set()),
+          "skewed large-x tiny-y build matches oracle");
     const double u = std::ldexp(1.0, -52);
     std::vector<geo::Point2> ne_pts = {{0.0, 1.0}, {1.0, 1.0 + u}, {0.25, 0.0}, {-1.0, -1.0}};
     auto ne_ora = oracle::triangulate(ne_pts);
@@ -254,6 +286,30 @@ void test_differential_random_general_position() {
         if (!val.ok) {
             ++mismatches;
             std::cerr << "DCEL invalid at trial " << t << ": " << val.first_violation << "\n";
+            break;
+        }
+        // Assert opposite twin ray directions and consistent next-edge vertex links.
+        for (const auto& he : fort.diagram.half_edges()) {
+            if (!he.active) {
+                continue;
+            }
+            if (he.next != -1 &&
+                fort.diagram.target(he.twin == -1 ? -1 : fort.diagram.twin(he.twin)) !=
+                    fort.diagram.origin(he.next)) {
+                ++mismatches;
+                std::cerr << "Broken next link at trial " << t << "\n";
+                break;
+            }
+            if (he.is_ray) {
+                const auto& tw = fort.diagram.half_edges()[static_cast<std::size_t>(he.twin)];
+                if (he.ray_dir.x != -tw.ray_dir.x || he.ray_dir.y != -tw.ray_dir.y) {
+                    ++mismatches;
+                    std::cerr << "Twin ray_dir not opposite at trial " << t << "\n";
+                    break;
+                }
+            }
+        }
+        if (mismatches > 0) {
             break;
         }
         const auto dual = dcel::to_triangulation::dual_edges(fort.diagram);
