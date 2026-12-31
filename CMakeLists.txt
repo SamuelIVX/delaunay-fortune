@@ -24,6 +24,15 @@ target_link_libraries(oracle PUBLIC geo)
 target_include_directories(oracle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_options(oracle PUBLIC ${DF_STRICT_FLAGS})
 
+add_library(dcel
+    src/dcel/dcel.cpp
+    src/dcel/validate.cpp
+    src/dcel/to_triangulation.cpp
+)
+target_link_libraries(dcel PUBLIC geo oracle)
+target_include_directories(dcel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(dcel PUBLIC ${DF_STRICT_FLAGS})
+
 # Tests (test/exact/exact_reference.hpp is NEVER linked into `geo`).
 enable_testing()
 
@@ -39,6 +48,10 @@ add_test(NAME degeneracy_test COMMAND degeneracy_test)
 add_executable(bowyer_watson_test test/bowyer_watson_test.cpp)
 target_link_libraries(bowyer_watson_test PRIVATE oracle)
 add_test(NAME bowyer_watson_test COMMAND bowyer_watson_test)
+
+add_executable(dcel_test test/dcel_test.cpp)
+target_link_libraries(dcel_test PRIVATE dcel oracle)
+add_test(NAME dcel_test COMMAND dcel_test)
 
 add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
 target_link_libraries(predicate_fuzz PRIVATE geo)
