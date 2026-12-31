@@ -4,10 +4,14 @@
  */
 #include "fortune/fortune.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
+#include "dcel/to_triangulation.hpp"
 #include "fortune/event_queue.hpp"
 #include "geo/degeneracy.hpp"
 #include "geo/predicates.hpp"
@@ -104,6 +108,195 @@ geo::Point2 ray_direction(const geo::Point2& fl, const geo::Point2& fr) {
     return geo::Point2{fr.y - fl.y, fl.x - fr.x};
 }
 
+// Reconcile cocircular polygons (4+ sites sharing a single Voronoi vertex) by emitting
+// zero-length degenerate dual edges for the canonical diagonals selected by Spec 01 R13
+// (minimum sos_compare rank fan). This ensures dual_edges matches the oracle edge-for-edge
+// on regular grids, cocircular rings, and concentric rings (Spec 05 R3 / OC-3).
+void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites,
+                                    const std::vector<dcel::FaceId>& site_faces) {
+    const auto& verts = diagram.vertices();
+    const auto& hedges = diagram.half_edges();
+    const auto& faces = diagram.faces();
+
+    // Record existing undirected dual edges so we never duplicate an already-emitted edge.
+    oracle::EdgeSet existing = dcel::to_triangulation::dual_edges(diagram);
+
+    // Group Voronoi vertices by quantized proximity (cluster coinciding circle-event centers).
+    // For each vertex, collect all incident site indices.
+    std::vector<std::set<int>> vert_sites(verts.size());
+    for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
+        if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::VertexId u = diagram.origin(h);
+        const dcel::FaceId f = hedges[static_cast<std::size_t>(h)].incident_face;
+        if (u >= 0 && u < static_cast<dcel::VertexId>(verts.size()) && f >= 0 &&
+            f < static_cast<dcel::FaceId>(faces.size())) {
+            const int si = faces[static_cast<std::size_t>(f)].site_index;
+            if (si >= 0 && si < static_cast<int>(sites.size())) {
+                vert_sites[static_cast<std::size_t>(u)].insert(si);
+            }
+        }
+    }
+
+    // Merge vertex clusters whose positions coincide (exact or near-zero rounding tie).
+    std::vector<int> parent(verts.size());
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        parent[i] = static_cast<int>(i);
+    }
+    auto find = [&](int x) {
+        while (parent[static_cast<std::size_t>(x)] != x) {
+            parent[static_cast<std::size_t>(x)] =
+                parent[static_cast<std::size_t>(parent[static_cast<std::size_t>(x)])];
+            x = parent[static_cast<std::size_t>(x)];
+        }
+        return x;
+    };
+    auto unite = [&](int a, int b) {
+        a = find(a);
+        b = find(b);
+        if (a != b) {
+            parent[static_cast<std::size_t>(b)] = a;
+        }
+    };
+
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        for (std::size_t j = i + 1; j < verts.size(); ++j) {
+            const double dx = verts[i].pos.x - verts[j].pos.x;
+            const double dy = verts[i].pos.y - verts[j].pos.y;
+            const double scale =
+                1.0 + std::max({std::fabs(verts[i].pos.x), std::fabs(verts[i].pos.y),
+                                std::fabs(verts[j].pos.x), std::fabs(verts[j].pos.y)});
+            if (std::hypot(dx, dy) <= 1e-10 * scale) {
+                // Confirm exact cocircularity before merging distinct vertices.
+                if (vert_sites[i].size() >= 3 && vert_sites[j].size() >= 1) {
+                    auto it = vert_sites[i].begin();
+                    const int s0 = *it++;
+                    const int s1 = *it++;
+                    const int s2 = *it++;
+                    for (int sj : vert_sites[j]) {
+                        if (sj == s0 || sj == s1 || sj == s2) {
+                            continue;
+                        }
+                        if (geo::incircle(sites[static_cast<std::size_t>(s0)],
+                                          sites[static_cast<std::size_t>(s1)],
+                                          sites[static_cast<std::size_t>(s2)],
+                                          sites[static_cast<std::size_t>(sj)]) ==
+                            geo::Sign::Zero) {
+                            unite(static_cast<int>(i), static_cast<int>(j));
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    std::map<int, std::pair<dcel::VertexId, std::set<int>>> clusters;
+    for (std::size_t i = 0; i < verts.size(); ++i) {
+        const int root = find(static_cast<int>(i));
+        auto& entry = clusters[root];
+        if (entry.second.empty()) {
+            entry.first = static_cast<dcel::VertexId>(i);
+        }
+        entry.second.insert(vert_sites[i].begin(), vert_sites[i].end());
+    }
+
+    // For each cocircular cluster of k >= 4 sites, emit the canonical fan diagonals from
+    // the vertex with minimum sos_compare rank (matches Spec 01 R13 & Spec 02 oracle).
+    for (const auto& kv : clusters) {
+        const dcel::VertexId vid = kv.second.first;
+        const auto& site_set = kv.second.second;
+        if (site_set.size() < 4) {
+            continue;
+        }
+        std::vector<int> poly(site_set.begin(), site_set.end());
+        const geo::Point2& center = verts[static_cast<std::size_t>(vid)].pos;
+        std::sort(poly.begin(), poly.end(), [&](int a, int b) {
+            const auto& pa = sites[static_cast<std::size_t>(a)];
+            const auto& pb = sites[static_cast<std::size_t>(b)];
+            return std::atan2(pa.y - center.y, pa.x - center.x) <
+                   std::atan2(pb.y - center.y, pb.x - center.x);
+        });
+
+        // Verify all sites in the cluster are genuinely cocircular with the first three.
+        bool all_cocirc = true;
+        for (std::size_t k = 3; k < poly.size(); ++k) {
+            if (geo::incircle(sites[static_cast<std::size_t>(poly[0])],
+                              sites[static_cast<std::size_t>(poly[1])],
+                              sites[static_cast<std::size_t>(poly[2])],
+                              sites[static_cast<std::size_t>(poly[k])]) != geo::Sign::Zero) {
+                all_cocirc = false;
+                break;
+            }
+        }
+        if (!all_cocirc) {
+            continue;
+        }
+
+        // Rotate polygon so index 0 is the minimum sos_compare rank vertex.
+        std::size_t min_idx = 0;
+        for (std::size_t k = 1; k < poly.size(); ++k) {
+            if (geo::degeneracy::sos_compare(poly[k], poly[min_idx], sites) < 0) {
+                min_idx = k;
+            }
+        }
+        std::rotate(poly.begin(), poly.begin() + static_cast<std::ptrdiff_t>(min_idx), poly.end());
+
+        // Build the set of allowed pairs: polygon boundary edges + canonical fan diagonals.
+        const int u = poly[0];
+        std::set<std::pair<int, int>> allowed;
+        for (std::size_t k = 0; k < poly.size(); ++k) {
+            const int a = std::min(poly[k], poly[(k + 1) % poly.size()]);
+            const int b = std::max(poly[k], poly[(k + 1) % poly.size()]);
+            allowed.emplace(a, b);
+        }
+        for (std::size_t k = 2; k + 1 < poly.size(); ++k) {
+            const int v = poly[k];
+            allowed.emplace(std::min(u, v), std::max(u, v));
+        }
+
+        // Remove any non-canonical degenerate diagonal edge emitted inside this cluster.
+        for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
+            if (!diagram.is_active(h)) {
+                continue;
+            }
+            const dcel::HalfEdgeId tw = diagram.twin(h);
+            if (tw == -1 || h > tw) {
+                continue;
+            }
+            const dcel::FaceId f1 = hedges[static_cast<std::size_t>(h)].incident_face;
+            const dcel::FaceId f2 = hedges[static_cast<std::size_t>(tw)].incident_face;
+            if (f1 < 0 || f2 < 0 || f1 >= static_cast<dcel::FaceId>(faces.size()) ||
+                f2 >= static_cast<dcel::FaceId>(faces.size())) {
+                continue;
+            }
+            const int s1 = faces[static_cast<std::size_t>(f1)].site_index;
+            const int s2 = faces[static_cast<std::size_t>(f2)].site_index;
+            if (site_set.count(s1) == 0 || site_set.count(s2) == 0) {
+                continue;
+            }
+            const int a = std::min(s1, s2);
+            const int b = std::max(s1, s2);
+            if (allowed.count({a, b}) == 0) {
+                diagram.remove_edge(h);
+                existing.erase({a, b});
+            }
+        }
+
+        // Emit zero-length degenerate dual edges for the canonical fan diagonals (poly[0], poly[k]).
+        for (std::size_t k = 2; k + 1 < poly.size(); ++k) {
+            const int v = poly[k];
+            const int a = std::min(u, v);
+            const int b = std::max(u, v);
+            if (existing.insert({a, b}).second) {
+                diagram.make_edge(vid, vid, site_faces[static_cast<std::size_t>(u)],
+                                  site_faces[static_cast<std::size_t>(v)]);
+            }
+        }
+    }
+}
+
 // Link consecutive active half-edges per face directly by matching finite vertex IDs.
 // Beach-line ordering already ensures every finite edge and ray has exact CCW orientation.
 void link_face_cycles(dcel::Dcel& diagram) {
@@ -111,8 +304,14 @@ void link_face_cycles(dcel::Dcel& diagram) {
     const auto& faces = diagram.faces();
 
     std::vector<std::vector<dcel::HalfEdgeId>> buckets(faces.size());
+    // Skip zero-length degenerate diagonal edges when linking face cycles.
     for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
         if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::VertexId oh = diagram.origin(h);
+        const dcel::VertexId th = diagram.target(h);
+        if (oh != -1 && oh == th) {
             continue;
         }
         const dcel::FaceId f = hedges[static_cast<std::size_t>(h)].incident_face;
@@ -357,7 +556,10 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
         cur = nxt;
     }
 
-    // 7. Link consecutive incident half-edges around each face by matching vertex IDs.
+    // 7. Emit zero-length canonical dual edges for cocircular polygons (Spec 05 R3).
+    reconcile_cocircular_diagonals(res.diagram, unique, site_faces);
+
+    // 8. Link consecutive incident half-edges around each face by matching vertex IDs.
     link_face_cycles(res.diagram);
 
     return res;
