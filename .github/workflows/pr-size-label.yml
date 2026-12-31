@@ -1,0 +1,44 @@
+name: PR Size Label
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  size-label:
+    name: Label PR Size
+    runs-on: ubuntu-latest
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    outputs:
+      label: ${{ steps.size-label.outputs.sizeLabel }}
+    steps:
+      - name: size-label
+        id: size-label
+        uses: pascalgn/size-label-action@56b489b027932ec0cf60438a1a5f1a19c8fc71ff
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          sizes: >
+            {
+              "0": "XS",
+              "20": "S",
+              "100": "M",
+              "400": "L",
+              "1000": "XL"
+            }
+
+  warn-if-large:
+    name: Warn on oversized PRs
+    runs-on: ubuntu-latest
+    needs: size-label
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' &&
+      (contains(needs.size-label.outputs.label, 'XL') || contains(needs.size-label.outputs.label, 'L'))
+    steps:
+      - run: echo "::warning::This PR is large — consider splitting it before merging."

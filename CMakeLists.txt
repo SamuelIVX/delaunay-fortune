@@ -1,0 +1,34 @@
+cmake_minimum_required(VERSION 3.16)
+project(delaunay_fortune LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Enforce -O2 -ffp-contract=off globally so Shewchuk's error bounds remain valid (Spec 01 R10).
+set(DF_STRICT_FLAGS -O2 -ffp-contract=off -Wall -Wextra -Wpedantic)
+
+add_library(geo
+    src/geo/predicates.cpp
+    src/geo/degeneracy.cpp
+)
+target_include_directories(geo PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(geo PUBLIC ${DF_STRICT_FLAGS})
+target_compile_definitions(geo PRIVATE DF_REQUIRE_NO_FP_CONTRACT=1)
+
+# Tests (test/exact/exact_reference.hpp is NEVER linked into `geo`).
+enable_testing()
+
+add_executable(predicates_test test/predicates_test.cpp)
+target_link_libraries(predicates_test PRIVATE geo)
+target_include_directories(predicates_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
+add_test(NAME predicates_test COMMAND predicates_test)
+
+add_executable(degeneracy_test test/degeneracy_test.cpp)
+target_link_libraries(degeneracy_test PRIVATE geo)
+add_test(NAME degeneracy_test COMMAND degeneracy_test)
+
+add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
+target_link_libraries(predicate_fuzz PRIVATE geo)
+target_include_directories(predicate_fuzz PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
+add_test(NAME predicate_fuzz COMMAND predicate_fuzz)
