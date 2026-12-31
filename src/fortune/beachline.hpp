@@ -1,6 +1,6 @@
 /**
  * @file beachline.hpp
- * @brief Beach-line data structure: balanced AVL BST with linked-list fallback (Spec 04 R6/R10/R13).
+ * @brief Beach-line structure: balanced AVL BST with linked-list fallback (Spec 04 R6/R10/R13).
  */
 #ifndef DELAUNAY_FORTUNE_FORTUNE_BEACHLINE_HPP
 #define DELAUNAY_FORTUNE_FORTUNE_BEACHLINE_HPP

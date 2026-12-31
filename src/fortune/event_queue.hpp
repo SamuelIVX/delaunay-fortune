@@ -18,10 +18,10 @@ struct Event {
     enum class Kind { Site = 0, Circle = 1 } kind = Kind::Site;
     geo::Point2 point;  // Site: site position; Circle: lowest point (cx, cy - r).
     int site_index = -1;
-    ArcId arc = -1;                   // Circle: arc to remove.
-    geo::Point2 center;               // Circle: Voronoi vertex (cx, cy).
-    std::uint64_t arc_generation = 0; // Lazy-invalidation handle (Spec 05).
-    EventId id = -1;                  // Assigned monotonically by EventQueue::push.
+    ArcId arc = -1;                    // Circle: arc to remove.
+    geo::Point2 center;                // Circle: Voronoi vertex (cx, cy).
+    std::uint64_t arc_generation = 0;  // Lazy-invalidation handle (Spec 05).
+    EventId id = -1;                   // Assigned monotonically by EventQueue::push.
 };
 
 /// Max-heap on y, min-heap on (x, kind, id) for a strict reproducible total order.

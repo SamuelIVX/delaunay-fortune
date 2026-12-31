@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "dcel/to_triangulation.hpp"
+#include "dcel/validate.hpp"
 #include "fortune/breakpoint.hpp"
 #include "fortune/event_queue.hpp"
 #include "oracle/bowyer_watson.hpp"
@@ -76,10 +77,25 @@ void test_breakpoint_roots_and_equal_y() {
     const double xt = fortune::breakpoint::x_of({1e9, 2.0}, {1e9, 1.0}, 0.0);
     check(std::fabs(xt - (1e9 - std::sqrt(2.0))) < 1e-6, "breakpoint translated frame precision");
 
-    // Distinct heights whose sweep distances round equal: returns finite ~0.5, not -inf.
-    const double xe = fortune::breakpoint::x_of({0.0, 1.0}, {1.0, 1.0 + std::ldexp(1.0, -52)}, -1.0);
+    // Distinct heights whose sweep distances round equal: returns finite ~0.5 for (0,1)->(1,1+u)
+    // and far negative value (~ -1.8e16) for reversed order (1,1+u)->(0,1).
+    const double u = std::ldexp(1.0, -52);
+    const double xe = fortune::breakpoint::x_of({0.0, 1.0}, {1.0, 1.0 + u}, -1.0);
     check(std::isfinite(xe) && std::fabs(xe - 0.5) < 1e-12,
           "breakpoint equal rounded sweep distance");
+    const double xrev = fortune::breakpoint::x_of({1.0, 1.0 + u}, {0.0, 1.0}, -1.0);
+    check(std::isfinite(xrev) && xrev < -1e15, "breakpoint reversed nearly-equal height");
+
+    // Near-equal height cancellation resistance with sweep_y = 0.
+    const double xc = fortune::breakpoint::x_of({0.0, 1.0}, {1.0, 1.0 + u}, 0.0);
+    check(std::isfinite(xc) && std::fabs(xc - 0.5) < 1e-12,
+          "breakpoint cancellation-resistant root");
+
+    // Very small coordinates (underflow guard via local scaling).
+    const double s = 1e-90;
+    const double xs = fortune::breakpoint::x_of({0.0, 2.0 * s}, {2.0 * s, s}, 0.0);
+    check(std::fabs(xs - (4.0 - std::sqrt(10.0)) * s) < 1e-12 * s,
+          "breakpoint small-scale underflow guard");
 }
 
 void test_circle_vertex_and_snapshot_callback() {
@@ -115,11 +131,15 @@ void test_circle_vertex_and_snapshot_callback() {
                                         ora.tri.edge_set()),
           "triangle dual matches oracle");
 
-    // Verify ray between (0,0) and (1,0) extends downward (ray_dir.y < 0).
+    // Verify outgoing ray between (0,0) and (1,0) extends downward (ray_dir.y < 0).
     bool found_down_ray = false;
     for (const auto& he : res.diagram.half_edges()) {
-        if (he.active && he.is_ray && he.incident_face == 0 &&
-            res.diagram.half_edges()[static_cast<std::size_t>(he.twin)].incident_face == 1) {
+        if (!he.active || !he.is_ray || he.origin == -1) {
+            continue;
+        }
+        const auto f_a = he.incident_face;
+        const auto f_b = res.diagram.half_edges()[static_cast<std::size_t>(he.twin)].incident_face;
+        if ((f_a == 0 && f_b == 1) || (f_a == 1 && f_b == 0)) {
             if (he.ray_dir.y < 0.0) {
                 found_down_ray = true;
             }
@@ -148,6 +168,39 @@ void test_circle_vertex_and_snapshot_callback() {
         ++bnd_edges;
     }
     check(bnd_edges == 3, "bounded interior Voronoi face has 3 linked edges");
+
+    // Ray normalization regression: {{0,2},{-1,0},{2,-1}} validates with non-zero ray_dir.
+    auto rn_res = fortune::build({{0.0, 2.0}, {-1.0, 0.0}, {2.0, -1.0}});
+    check(dcel::validate::check(rn_res.diagram).ok, "ray normalization validates");
+    for (const auto& he : rn_res.diagram.half_edges()) {
+        if (he.active && he.is_ray) {
+            check(he.ray_dir.x != 0.0 || he.ray_dir.y != 0.0, "ray has non-zero ray_dir");
+        }
+    }
+
+    // Callback monotonicity regression on accepted rounding ties.
+    double prev_y = 1e300;
+    bool tie_mono = true;
+    auto tie_res = fortune::build(
+        {{435.0, -665e-6}, {-222.0, -893e-6}, {-769.0, -747e-6}},
+        [&](double sy, const std::vector<fortune::ArcSnapshot>&) {
+            if (sy > prev_y) {
+                tie_mono = false;
+            }
+            prev_y = sy;
+        });
+    check(tie_res.status == fortune::BuildResult::Status::Ok && tie_mono,
+          "callback sweep_y monotonic on rounding tie");
+
+    // Nearly-equal height pair regression.
+    const double u = std::ldexp(1.0, -52);
+    std::vector<geo::Point2> ne_pts = {{0.0, 1.0}, {1.0, 1.0 + u}, {0.25, 0.0}, {-1.0, -1.0}};
+    auto ne_ora = oracle::triangulate(ne_pts);
+    auto ne_fort = fortune::build(ne_pts);
+    check(ne_fort.status == fortune::BuildResult::Status::Ok &&
+              oracle::checks::same_edge_set(dcel::to_triangulation::dual_edges(ne_fort.diagram),
+                                            ne_ora.tri.edge_set()),
+          "nearly-equal height pair matches oracle");
 }
 
 void test_diverging_triple_and_bst_vs_list() {
@@ -196,16 +249,45 @@ void test_differential_random_general_position() {
             check(false, "circle events exceed 2n-5");
             break;
         }
+        const auto val = dcel::validate::check(fort.diagram);
+        if (!val.ok) {
+            ++mismatches;
+            std::cerr << "DCEL invalid at trial " << t << ": " << val.first_violation << "\n";
+            break;
+        }
         const auto dual = dcel::to_triangulation::dual_edges(fort.diagram);
         if (!oracle::checks::same_edge_set(dual, ora.tri.edge_set())) {
             ++mismatches;
-            std::cerr << "Edge mismatch at trial " << t << " (n=" << n
-                      << ", dual=" << dual.size()
+            std::cerr << "Edge mismatch at trial " << t << " (n=" << n << ", dual=" << dual.size()
                       << ", ora=" << ora.tri.edge_set().size() << ")\n";
             break;
         }
     }
     check(mismatches == 0, "fortuneMatchesOracle_randomGeneralPosition");
+
+    // Wide, shallow distribution regression (tests relative circle-bottom calculation).
+    std::uniform_real_distribution<double> xdist(-1000.0, 1000.0);
+    std::uniform_real_distribution<double> ydist(-1e-5, 1e-5);
+    int shallow_mismatches = 0;
+    for (int t = 0; t < 100; ++t) {
+        std::vector<geo::Point2> pts;
+        pts.reserve(20);
+        for (int i = 0; i < 20; ++i) {
+            pts.push_back({xdist(rng), ydist(rng)});
+        }
+        auto ora = oracle::triangulate(pts);
+        if (ora.status != oracle::BuildResult::Status::Ok) {
+            continue;
+        }
+        auto fort = fortune::build(pts);
+        if (fort.status != fortune::BuildResult::Status::Ok ||
+            !oracle::checks::same_edge_set(dcel::to_triangulation::dual_edges(fort.diagram),
+                                           ora.tri.edge_set())) {
+            ++shallow_mismatches;
+            break;
+        }
+    }
+    check(shallow_mismatches == 0, "wideShallowDistributionMatchesOracle");
 }
 
 }  // namespace
