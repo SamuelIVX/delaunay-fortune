@@ -65,7 +65,10 @@ site events and circle events. Output is emitted incrementally into the spec-03 
 12. WHEN `arc.hpp` compiles, THE SYSTEM SHALL expose `Arc` (with `generation`, `pending_circle`),
     `ArcId`, and `EventId` as frozen API.
 13. WHEN `BeachLine::snapshot(sweep_y)` is called, THE SYSTEM SHALL return each live arc's focus and
-    `[x_left, x_right]` breakpoint interval at `sweep_y` without mutating sweep state.
+    `[x_left, x_right]` breakpoint interval at `sweep_y` without mutating sweep state. WHEN a
+    non-null `on_snapshot` callback is passed to `build(sites, on_snapshot)`, THE SYSTEM SHALL
+    invoke `on_snapshot(sweep_y, beachline.snapshot(sweep_y))` after processing each event (site or
+    circle) in monotonically non-increasing `sweep_y` order.
 
 ## Failure Modes & Edge Cases
 1. WHEN a diverging triple (`orient2d >= 0`) has its circumcircle bottom below the sweepline, THE
@@ -164,7 +167,8 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot =
 - `linkedListAndBstBeachLineProduceIdenticalOutput (R10)`
 - `convergenceTestRoutesThroughOrient2d_notRawCrossProduct (R11)`
 - `arcStructAndEventIdDeclaredAndFrozen (R12)`
-- `beachLineSnapshotIsReadOnlyAndReturnsArcIntervals (R13)`
+- `beachLineSnapshotIsReadOnlyAndReturnsArcIntervals (R13)` — also verifies `on_snapshot` is
+  invoked after each event with non-increasing `sweep_y`.
 
 ## Constraints
 - Dependencies: `01-geometric-predicates.md`, `02-bowyer-watson-oracle.md`, `03-dcel-half-edge.md`.

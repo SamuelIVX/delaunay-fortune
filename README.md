@@ -102,8 +102,8 @@ Consumers must import the frozen seam and never fork or redefine it.
 ## Set-Level Oracle Contracts
 
 1. **OC-1 — Exact Predicate Oracle (Spec 01):** `geo::orient2d` and `geo::incircle` must match the sign of the independent test-only `BigRational` reference (`test/exact/exact_reference.hpp`) on 100% of inputs across 1,000,000 mixed uniform and near-degenerate tests (zero mismatches). The exact reference is never linked into the shipping library.
-2. **OC-2 — Bowyer–Watson Delaunay Oracle (Spec 02):** `oracle::triangulate` must satisfy global empty circumcircles (`incircle <= 0` for every `(triangle, site)` pair) and Euler's formula `V − E + F = 2` on random and degenerate inputs, using `geo::degeneracy::{dedup, sos_compare}`.
-3. **OC-3 — Differential Equivalence Oracle (Specs 03–06, 08):** For any supported non-all-collinear input (`|x|, |y| <= 1e75`, `n >= 3` deduplicated sites) that succeeds with `Status::Ok`, `dcel::to_triangulation::dual_edges(fortune_dcel)` (pre-clip, and post-clip on the vertex-enclosing `bounding_box(sites, diagram)`) must equal `oracle::triangulate(sites).tri.edge_set()` via `oracle::checks::same_edge_set`. On cocircular sites, both algorithms apply the shared `geo::degeneracy::cocircular_diagonal_uses_ac` decision rule (built on `sos_compare`), and Fortune's emits a zero-length degenerate dual edge for each selected diagonal. Inputs whose exact circumcenter overflows finite `double` return `Status::UnsupportedOverflow` and are reported explicitly rather than silently skipped.
+2. **OC-2 — Bowyer–Watson Delaunay Oracle (Spec 02):** For `Status::Ok` connected triangulations (`n >= 3`, non-all-collinear), `oracle::triangulate` must satisfy global empty circumcircles (`incircle <= 0` for every `(triangle, site)` pair) and Euler's formula `V − E + F = 2`, using `geo::degeneracy::{dedup, sos_compare, cocircular_diagonal_uses_ac}`. Empty results (`TooFewPoints`, `AllCollinear`) are verified by status rather than connected-mesh Euler.
+3. **OC-3 — Differential Equivalence Oracle (Specs 03–06, 08):** For any supported non-all-collinear input (`|x|, |y| <= 1e75`, `n >= 3` deduplicated sites) that succeeds with `Status::Ok`, `dcel::to_triangulation::dual_edges(fortune_dcel)` (pre-clip, and post-clip on the vertex-enclosing `bounding_box(sites, diagram)` when finite) must equal `oracle::triangulate(sites).tri.edge_set()` via `oracle::checks::same_edge_set`. On cocircular sites, both algorithms apply the shared `geo::degeneracy::cocircular_diagonal_uses_ac` decision rule (built on `sos_compare`), and Fortune's emits a zero-length degenerate dual edge for each selected diagonal. Inputs whose exact circumcenter or expanded clipping box overflows finite `double` return `Status::UnsupportedOverflow` / `std::nullopt` and are tracked explicitly outside edge-set comparisons rather than silently skipped.
 
 ## CI & Repository Automation
 
@@ -146,8 +146,10 @@ The project is done when **all** of the following hold:
    runs, duplicate sites, and two-topmost-site y-ties (specs 04–05, OC-3).
 4. Unbounded cells are clipped to a bounding box and the resulting DCEL passes the topology
    validator (twin-of-twin identity, closed face cycles, Euler) and preserves OC-3 (spec 06).
-5. The evidence artifact exists with concrete numbers: a passing fuzz-campaign report (millions of
-   inputs, zero mismatches vs the oracle), a table of degenerate categories survived, and an
-   `n`-vs-time curve demonstrating Fortune's `O(n log n)` slope against the oracle's `O(n²)` on
-   clustered input, with a `--robust` vs `--fast` flag that exhibits inputs where naive `double`
-   predicates fail and the adaptive ones do not (spec 08).
+5. The evidence artifact exists with concrete numbers: a passing fuzz-campaign report (5M compared
+   `Status::Ok` inputs, zero mismatches vs the oracle, overflows counted separately), a table of
+   degenerate categories survived, and an `n`-vs-time curve with measured slopes, CVs, and explicit
+   verdicts (`consistent` / `inconclusive` / `failed`) for Fortune's `O(n log n)` and the oracle's
+   `O(n²)` on clustered input — targeting `consistent` verdicts, with any deviation reported
+   honestly rather than suppressed — plus a `--robust` vs `--fast` demo exhibiting inputs where
+   naive `double` predicates fail and the adaptive ones do not (spec 08).

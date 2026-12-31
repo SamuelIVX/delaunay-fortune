@@ -122,7 +122,10 @@ namespace checks {
 
 Algorithm (classic Bowyer–Watson):
 1. Deduplicate via `geo::degeneracy::dedup`; return `TooFewPoints` / `AllCollinear` if applicable.
-2. Build a super-triangle enclosing all sites with margin derived from the site bounding box.
+2. Build an enclosing super-triangle whose three vertices are **symbolic vertices at infinity**
+   (evaluated by exact limit orientation / incircle predicates, as in Guibas–Stolfi / CGAL) — never
+   merely a large finite bounding triangle — so no finite super-triangle vertex can suppress a real
+   Delaunay triangle (e.g. near-collinear `(0,0), (1,0), (2, 1/128)`).
 3. For each site `p`, find all cavity triangles where `incircle` places `p` inside (ties broken
    by `geo::degeneracy::sos_compare`), remove them, and fan new CCW triangles from `p` to each
    cavity boundary edge.

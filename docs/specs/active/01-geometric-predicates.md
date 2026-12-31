@@ -189,13 +189,17 @@ Internal structure (Shewchuk, 1997):
   value terms)`. If `|det| > errbound`, return `sign(det)`.
 - **Stage B (adaptive):** recompute using non-overlapping floating-point **expansions** (`two_sum`,
   `two_product`, `expansion_sum`, `estimate`) to progressively tighter error bounds.
-- **Stage C (exact):** only when Stage B remains within its bound of zero, fall back to the
-  `BigRational`/`__int128` exact evaluator to pin the sign.
+- **Stage C (exact):** only when Stage B remains within its bound of zero, fall back to an
+  **in-library** exact multi-limb arithmetic evaluator (arbitrary-precision integer/expansion math,
+  NOT linked to `test/exact/exact_reference.hpp`) so the shipping library remains independent of
+  the test-only OC-1 `BigRational` reference.
 
 ## Current State
 - Nothing exists. `[verified]` Empty repo — this is spec 01 of a greenfield project.
-- C++17 with `__int128` available on Apple Clang / GCC (macOS/Linux). `[assumed]` Falsified if
-  the build target lacks `__int128`; fallback is a multi-limb integer / `BigRational` path.
+- Arbitrary-precision multi-limb arithmetic is required for both the in-library Stage C fallback and
+  the test-only `exact_reference.hpp` **even when `__int128` is available**: coordinates inside the
+  supported domain (e.g. `(0,0), (2^100,0), (0,2^100)`) produce exact determinants like `2^200` that
+  overflow `__int128`. `[verified]`
 - IEEE-754 `double` with round-to-nearest and FMA-contraction disabled is required for Shewchuk's
   error bounds to hold. `[verified]` Enforced by R10.
 

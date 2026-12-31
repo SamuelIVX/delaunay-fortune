@@ -29,20 +29,22 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
 3. `demonstrate_robust_vs_fast()` always restores `geo::set_fast_only(false)` before returning.
 
 ## Requirements
-1. WHEN the fuzz campaign runs `>= 5,000,000` inputs (uniform, clustered, grid-snapped,
-   cocircular-perturbed, collinear-perturbed), THE SYSTEM SHALL report zero triangulation mismatches
-   between Fortune's dual (verified pre-clip and post-clip using spec 06's vertex-enclosing
-   `bounding_box(sites, diagram)`) and the oracle (OC-3). Cocircular inputs use the shared
-   `geo::degeneracy::sos_compare` tie-break and zero-length degenerate dual edges (spec 05) so both
-   sides produce the exact same triangulation edge set.
+1. WHEN the fuzz campaign runs `>= 5,000,000` **compared (`Status::Ok`)** inputs (uniform,
+   clustered, grid-snapped, cocircular-perturbed, collinear-perturbed), THE SYSTEM SHALL report zero
+   triangulation mismatches between Fortune's dual (verified pre-clip and post-clip using spec 06's
+   vertex-enclosing `bounding_box(sites, diagram)`) and the oracle (OC-3). Inputs returning
+   `Status::UnsupportedOverflow` (or `bounding_box == std::nullopt`) are counted separately in
+   `FuzzResult::overflows` and do not count toward the `5M` compared inputs. Cocircular inputs use
+   the shared `geo::degeneracy::cocircular_diagonal_uses_ac` rule and zero-length degenerate dual
+   edges (spec 05).
 2. WHEN a mismatch is found, THE SYSTEM SHALL persist the exact failing input (seed + points) to
    `reports/failures/` for replay and fail the campaign.
 3. WHEN the degeneracy matrix runs, THE SYSTEM SHALL execute square grid, hex grid, single
    cocircular ring, concentric rings, collinear run, all-collinear, exact duplicates, near
    duplicates, two-topmost-y ties, and three-topmost-y ties, recording pass/fail per category:
    `Status::Ok` categories pass iff `oracle::checks::same_edge_set(dual_edges, oracle_res.tri.edge_set())`
-   is `true`, and `AllCollinear`/`TooFewPoints` categories pass iff both `status` and
-   `duplicates_removed` match the oracle.
+   is `true` AND `duplicates_removed` matches the oracle; `AllCollinear`/`TooFewPoints` categories
+   pass iff both `status` and `duplicates_removed` match the oracle.
 4. WHEN the performance study runs, THE SYSTEM SHALL time Fortune's and the oracle over
    `n in {10, 100, 1k, 10k, 100k, 1M}` (oracle capped where impractical) on uniform and clustered
    distributions, `>= 5` trials each, reporting median, p05, and p95.
@@ -82,19 +84,25 @@ inputs with zero mismatches against the oracle, (2) a degenerate-category surviv
 1. Full `5,000,000` fuzz campaign reports `0` mismatches (and CI `100k` flag passes).
 2. Injecting a known-bad build produces a replayable file under `reports/failures/`.
 3. All 10 degeneracy matrix categories pass.
-4. Generated Markdown report includes all required sections, growth fit, peak memory, and the
+4. Generated Markdown report includes all required sections, seeds, serialized generator configs,
+   measured growth fit/verdict (targeting `consistent` per README DoD; `inconclusive`/`failed`
+   verdicts satisfy honest reporting without suppressing data), peak RSS scaling, and the
    robust-vs-fast failure case.
 
 ## Design
 ```cpp
 namespace evidence {
 
-struct Generator { std::string name; std::function<std::vector<geo::Point2>(std::mt19937&)> gen; };
+struct Generator {
+    std::string name;
+    std::string config;   // complete serialized generator parameters (for R7 reproducibility)
+    std::function<std::vector<geo::Point2>(std::mt19937&)> gen;
+};
 
 struct FuzzResult {
     std::uint64_t seed = 0;
-    std::vector<std::string> generators;
-    std::uint64_t runs = 0, mismatches = 0;
+    std::vector<std::pair<std::string, std::string>> generator_configs;  // (name, serialized config)
+    std::uint64_t runs = 0, overflows = 0, mismatches = 0;
     std::vector<std::string> failure_paths;
 };
 FuzzResult run_fuzz(const std::vector<Generator>&, std::uint64_t count, std::uint64_t seed);

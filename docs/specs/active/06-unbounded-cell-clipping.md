@@ -31,7 +31,10 @@ whose boundary cells are closed along the box.
 1. WHEN `bounding_box(sites, diagram, frac, min_abs)` is invoked, THE SYSTEM SHALL enclose all
    input sites **and** all finite Voronoi vertices / ray origins from `diagram`, expanded by at
    least 10% of the larger dimension (and `min_abs = 1.0`), so no finite Voronoi vertex or ray
-   origin lies outside the box (including near-collinear cases like `(0,0),(2,0),(1,0.001)`).
+   origin lies outside the box (including near-collinear cases like `(0,0),(2,0),(1,0.001)`). If
+   expanding by the margin overflows finite `double` (e.g. `(0,0),(1,0),(2, 17*2^-1028)`),
+   `bounding_box` SHALL return `std::nullopt` so callers report `Status::UnsupportedOverflow`
+   explicitly outside OC-3's post-clip check (pre-clip dual check still applies).
 2. WHEN an `is_ray` half-edge crosses the box boundary, THE SYSTEM SHALL intersect using its stored
    `HalfEdge::ray_dir` (spec 03), create a boundary vertex, and set it as the ray's target.
 3. WHEN a finite Voronoi edge has an endpoint outside a caller-supplied tight box, THE SYSTEM SHALL
@@ -48,10 +51,11 @@ whose boundary cells are closed along the box.
    over the fully bounded diagram.
 7. WHEN a box corner falls inside a single Voronoi cell, THE SYSTEM SHALL assign that corner to the
    nearest site's cell boundary.
-8. WHEN clipping uses the vertex-enclosing box `bounding_box(sites, diagram)`, THE SYSTEM SHALL
-   preserve the Delaunay dual edge-for-edge against `oracle::triangulate(sites).tri.edge_set()`
-   (OC-3). Tight caller-supplied boxes may drop exterior edges and are validated for geometric
-   boundary closure only.
+8. WHEN clipping uses a finite vertex-enclosing box returned by `bounding_box(sites, diagram)` on a
+   `Status::Ok`, non-all-collinear input with `n >= 3` deduplicated sites (the OC-3 domain), THE
+   SYSTEM SHALL preserve the Delaunay dual edge-for-edge against
+   `oracle::triangulate(sites).tri.edge_set()`. Degenerate `n < 3` inputs (e.g., two-site bisector
+   diagrams) and tight caller-supplied boxes are validated for geometric closure only.
 9. WHEN a single isolated cluster or whole-box cell is clipped, THE SYSTEM SHALL produce a valid
    closed diagram with no dangling rays and no `NaN` intersections.
 10. WHEN a ray is parallel to a box edge or passes through a box corner, THE SYSTEM SHALL resolve
@@ -80,9 +84,9 @@ namespace fortune::clip {
 
 struct Box { double xmin, ymin, xmax, ymax; };
 
-Box bounding_box(const std::vector<geo::Point2>& sites,
-                 const dcel::Dcel& diagram,
-                 double frac = 0.10, double min_abs = 1.0);
+std::optional<Box> bounding_box(const std::vector<geo::Point2>& sites,
+                                 const dcel::Dcel& diagram,
+                                 double frac = 0.10, double min_abs = 1.0);
 
 std::optional<geo::Point2> ray_box_intersection(const geo::Point2& origin,
                                                  const geo::Point2& dir, const Box&);

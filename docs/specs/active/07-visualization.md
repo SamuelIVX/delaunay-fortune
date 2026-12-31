@@ -59,9 +59,10 @@ and circle events). Serves as both the shareable visual artifact and a debugging
    unwritable output path, THE SYSTEM SHALL print a clear diagnostic to `stderr` and exit non-zero.
 2. WHEN `world` box has zero width or height, `fit()` SHALL avoid division by zero and center the
    points safely inside the padded viewport.
-3. WHEN an empty diagram is passed to `render_voronoi` or `render_delaunay`, THE SYSTEM SHALL fall
-   back to the default unit box `Box{0.0, 0.0, 1.0, 1.0}` and emit a valid minimal SVG containing
-   the box (no crash or NaN coordinates).
+3. WHEN a diagram with **zero sites** is passed to `render_voronoi` or `render_delaunay`, THE SYSTEM
+   SHALL fall back to the default unit box `Box{0.0, 0.0, 1.0, 1.0}` and emit a valid minimal SVG
+   containing the box. WHEN sites exist even with zero triangles (e.g., `n == 1` or `AllCollinear`),
+   THE SYSTEM SHALL fit the bounding box to those site coordinates so every site is drawn.
 4. WHEN `beachline_y` equals an arc's focus `y`, parabola sampling SHALL render the vertical ray
    without dividing by zero.
 
