@@ -109,7 +109,13 @@ void test_escalation_paths() {
     s = geo::escalation_stats();
     check(s.adaptive + s.exact > 0, "escalatesToExact_onPerturbedCollinearNearZero");
 
-    // Stage B degree-4 underflow regression: must escalate to Stage C and return Positive.
+    // Stage A intermediate underflow regression: cross products underflow before alift multiply.
+    const Point2 u_a{0x1p240, 0.0};
+    const Point2 u_b{0x1p-79, 0x1.8p-1000};
+    const Point2 u_c{0x1p-80, 0x1p-1000};
+    const Point2 u_d{0.0, 0.0};
+    check(geo::incircle(u_a, u_b, u_c, u_d) == Sign::Positive,
+          "incircle Stage A intermediate underflow returns Positive");
     const double s_val = std::ldexp(1.0, -232);
     const double u_val = std::ldexp(1.0, -284);
     const Point2 su_a{s_val, s_val};
@@ -163,6 +169,12 @@ void test_circumcenter() {
     auto sub_cc = geo::circumcenter({0.0, 0.0}, {3.0 * sub, 0.0}, {0.0, 3.0 * sub});
     check(sub_cc.has_value() && sub_cc->x == 2.0 * sub && sub_cc->y == 2.0 * sub,
           "subnormal circumcenter ties-to-even rounding");
+
+    // 54-bit quotient at final_exp == -1074 rounding regression.
+    const double s_min = 0x1p-1022;
+    auto min_cc = geo::circumcenter({0.0, 0.0}, {s_min, 0.0}, {2.0 * s_min, 5.0 * s_min});
+    check(min_cc.has_value() && min_cc->y == 0x1.599999999999ap-1021,
+          "circumcenter 54-bit subnormal rounding");
 
     // Representable-nearest center for (1,1), (1+2^-52,1), (1,1+2^-52) is finite and within 1 ULP.
     const double u = std::ldexp(1.0, -52);

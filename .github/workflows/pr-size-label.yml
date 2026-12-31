@@ -15,7 +15,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
     outputs:
-      label: ${{ steps.size-label.outputs.label }}
+      label: ${{ steps.size-label.outputs.sizeLabel }}
     steps:
       - name: size-label
         id: size-label

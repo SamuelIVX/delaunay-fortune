@@ -626,7 +626,7 @@ double exact_ratio_to_double(const Dyadic& num, const Dyadic& den) {
         const bool lsb = !q.limbs.empty() && ((q.limbs[0] & 1U) != 0U);
         q.shift_right_bits(1);
         ++final_exp;
-        if ((static_cast<int>(q.bit_length()) == 53 && final_exp >= -1074) || final_exp == -1074) {
+        if (final_exp >= -1074 && static_cast<int>(q.bit_length()) <= 53) {
             if (lsb) {
                 const bool q_odd = !q.limbs.empty() && ((q.limbs[0] & 1U) != 0U);
                 if (sticky || q_odd) {
@@ -814,8 +814,19 @@ Sign incircle(const Point2& a, const Point2& b, const Point2& c, const Point2& d
                              (std::fabs(cdxady) + std::fabs(adxcdy)) * blift +
                              (std::fabs(adxbdy) + std::fabs(bdxady)) * clift;
 
-    if (std::isfinite(det) && std::isfinite(permanent) && permanent > 0.0 && permanent < 1e290 &&
-        std::fabs(det) > 1e-290) {
+    // Guard Stage A against intermediate degree-4 underflow/overflow on coordinate diffs.
+    const double diffs[] = {adx, ady, bdx, bdy, cdx, cdy};
+    bool diffs_safe_fast = true;
+    for (double v : diffs) {
+        const double av = std::fabs(v);
+        if (av > 0.0 && (av < 1e-60 || av > 1e60)) {
+            diffs_safe_fast = false;
+            break;
+        }
+    }
+
+    if (diffs_safe_fast && std::isfinite(det) && std::isfinite(permanent) && permanent > 0.0 &&
+        permanent < 1e290 && std::fabs(det) > 1e-290) {
         const double errbound = kIccErrBoundA * permanent;
         if (std::fabs(det) > errbound) {
             ++g_stats.fast;
