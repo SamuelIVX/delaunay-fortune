@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "dcel/to_triangulation.hpp"
+#include "dcel/validate.hpp"
 #include "fortune/beachline.hpp"
 #include "fortune/event_queue.hpp"
 #include "fortune/fortune.hpp"
@@ -94,6 +95,13 @@ void test_degeneracy_matrix() {
             ++g_failures;
         }
     }
+
+    // Verify welded cocircular junctions keep finite face boundaries traversable (F3).
+    auto sq_res = fortune::build(test_gen::square_grid(4));
+    check(dcel::validate::check(sq_res.diagram).ok, "square_grid(4) DCEL validates after weld");
+    auto ring_res = fortune::build(test_gen::exact_cocircular_ring());
+    check(dcel::validate::check(ring_res.diagram).ok,
+          "exact_cocircular_ring DCEL validates after weld");
 }
 
 }  // namespace
