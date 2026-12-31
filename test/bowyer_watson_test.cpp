@@ -4,9 +4,9 @@
  */
 #include "oracle/bowyer_watson.hpp"
 
-#include <cmath>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <random>
 #include <vector>
 
@@ -72,19 +72,41 @@ void test_degeneracy_categories() {
     check(oracle::checks::delaunay_empty_circumcircles(rg.tri), "grid Delaunay");
     check(oracle::checks::euler_holds(rg.tri), "grid Euler");
 
-    // Cocircular ring (8 points on a circle).
-    std::vector<Point2> ring;
-    constexpr double kPi = 3.14159265358979323846;
-    for (int i = 0; i < 8; ++i) {
-        const double th = 2.0 * kPi * static_cast<double>(i) / 8.0;
-        ring.push_back({std::cos(th), std::sin(th)});
-    }
+    // Exact cocircular ring: 8 integer points on x^2 + y^2 = 25.
+    std::vector<Point2> ring = {{5, 0},  {3, 4},   {0, 5},  {-3, 4},
+                                {-5, 0}, {-3, -4}, {0, -5}, {3, -4}};
     auto rr1 = oracle::triangulate(ring);
     auto rr2 = oracle::triangulate(ring);
     check(rr1.status == oracle::BuildResult::Status::Ok, "ring Ok");
     check(oracle::checks::delaunay_empty_circumcircles(rr1.tri), "ring Delaunay");
     check(oracle::checks::euler_holds(rr1.tri), "ring Euler");
     check(oracle::checks::same_triangulation(rr1.tri, rr2.tri), "ring deterministic");
+
+    // Verify every interior edge of the exact cocircular ring satisfies canonical diagonal rule.
+    std::map<std::pair<int, int>, int> ring_opp;
+    for (const oracle::Tri& t : rr1.tri.tris) {
+        ring_opp[{t.a, t.b}] = t.c;
+        ring_opp[{t.b, t.c}] = t.a;
+        ring_opp[{t.c, t.a}] = t.b;
+    }
+    for (const auto& entry : ring_opp) {
+        const int b = entry.first.first;
+        const int d = entry.first.second;
+        if (b > d) {
+            continue;
+        }
+        auto opp = ring_opp.find({d, b});
+        if (opp == ring_opp.end()) {
+            continue;
+        }
+        const int a = entry.second;
+        const int c = opp->second;
+        if (geo::incircle(rr1.tri.sites[a], rr1.tri.sites[b], rr1.tri.sites[c], rr1.tri.sites[d]) ==
+            geo::Sign::Zero) {
+            check(!geo::degeneracy::cocircular_diagonal_uses_ac(a, b, c, d, rr1.tri.sites),
+                  "ring interior edge is canonical diagonal");
+        }
+    }
 
     // Unit square cocircular diagonal matches Spec 01 R13 directly.
     std::vector<Point2> sq = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
