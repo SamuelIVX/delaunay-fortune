@@ -10,6 +10,8 @@
 #include <map>
 #include <vector>
 
+#include "geo/degeneracy.hpp"
+
 namespace fortune::clip {
 namespace {
 
@@ -37,6 +39,27 @@ bool is_on_boundary(const geo::Point2& p, const Box& box, double tol) {
     }
     return std::fabs(p.x - box.xmin) <= tol || std::fabs(p.x - box.xmax) <= tol ||
            std::fabs(p.y - box.ymin) <= tol || std::fabs(p.y - box.ymax) <= tol;
+}
+
+bool on_same_boundary_side(const geo::Point2& a, const geo::Point2& b, const Box& box, double tol) {
+    return (std::fabs(a.x - box.xmin) <= tol && std::fabs(b.x - box.xmin) <= tol) ||
+           (std::fabs(a.x - box.xmax) <= tol && std::fabs(b.x - box.xmax) <= tol) ||
+           (std::fabs(a.y - box.ymin) <= tol && std::fabs(b.y - box.ymin) <= tol) ||
+           (std::fabs(a.y - box.ymax) <= tol && std::fabs(b.y - box.ymax) <= tol);
+}
+
+// Rescale a nonzero direction vector by its max-norm component to avoid slab overflow on
+// subnormal or huge directions.
+bool normalize_dir(const geo::Point2& dir, geo::Point2& out) {
+    if (!std::isfinite(dir.x) || !std::isfinite(dir.y)) {
+        return false;
+    }
+    const double s = std::max(std::fabs(dir.x), std::fabs(dir.y));
+    if (is_zero(s)) {
+        return false;
+    }
+    out = geo::Point2{dir.x / s, dir.y / s};
+    return std::isfinite(out.x) && std::isfinite(out.y);
 }
 
 // Parameterize the CCW perimeter of box onto [0, 4).
@@ -124,17 +147,43 @@ bool clip_test(double p, double q, double& t0, double& t1) {
     return true;
 }
 
+// Compare distance(p, candidate) vs distance(p, current) via the algebraic dot product
+// (p - mid) . (candidate - current) > 0, avoiding cancellation in independent hypot() calls
+// and overflow at extreme coordinate scales.
+bool is_strictly_closer(const geo::Point2& p, const geo::Point2& candidate,
+                        const geo::Point2& current, const Box& box, double tol) {
+    const double dcx = candidate.x - current.x;
+    const double dcy = candidate.y - current.y;
+    const double mpx = 0.5 * (p.x - candidate.x) + 0.5 * (p.x - current.x);
+    const double mpy = 0.5 * (p.y - candidate.y) + 0.5 * (p.y - current.y);
+    const double sd = std::max(std::fabs(dcx), std::fabs(dcy));
+    const double sp = std::max(std::fabs(mpx), std::fabs(mpy));
+    if (is_zero(sd) || is_zero(sp)) {
+        return false;
+    }
+    const double dot = (mpx / sp) * (dcx / sd) + (mpy / sp) * (dcy / sd);
+    if (dot > 0.0) {
+        return true;
+    }
+    if (dot < 0.0) {
+        return false;
+    }
+    // Exact boundary tie: prefer the site lying inside the clipping box.
+    return inside_or_on(candidate, box, tol) && !inside_or_on(current, box, tol);
+}
+
 dcel::FaceId nearest_site_face(const geo::Point2& p, const std::vector<geo::Point2>& sites,
-                               const std::vector<dcel::FaceId>& site_to_face) {
-    double best_d = std::numeric_limits<double>::infinity();
+                               const std::vector<dcel::FaceId>& site_to_face, const Box& box,
+                               double tol) {
+    std::size_t best_idx = sites.size();
     dcel::FaceId best_face = -1;
     for (std::size_t i = 0; i < sites.size(); ++i) {
         if (site_to_face[i] == -1) {
             continue;
         }
-        const double d = std::hypot(p.x - sites[i].x, p.y - sites[i].y);
-        if (d < best_d) {
-            best_d = d;
+        if (best_idx == sites.size() ||
+            is_strictly_closer(p, sites[i], sites[best_idx], box, tol)) {
+            best_idx = i;
             best_face = site_to_face[i];
         }
     }
@@ -148,6 +197,7 @@ void relink_face_cycles(dcel::Dcel& diagram) {
     const auto& faces = diagram.faces();
     const dcel::FaceId n_faces = static_cast<dcel::FaceId>(faces.size());
 
+    // Bucket active half-edges per face into incoming, outgoing, and zero-length self-loops.
     std::vector<std::map<dcel::VertexId, std::vector<dcel::HalfEdgeId>>> incoming(
         static_cast<std::size_t>(n_faces));
     std::vector<std::map<dcel::VertexId, std::vector<dcel::HalfEdgeId>>> outgoing(
@@ -155,27 +205,29 @@ void relink_face_cycles(dcel::Dcel& diagram) {
     std::vector<std::map<dcel::VertexId, std::vector<dcel::HalfEdgeId>>> self_loops(
         static_cast<std::size_t>(n_faces));
 
-    for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
-        if (!hedges[h].active) {
+    for (dcel::HalfEdgeId he_id = 0; he_id < static_cast<dcel::HalfEdgeId>(hedges.size());
+         ++he_id) {
+        if (!hedges[he_id].active) {
             continue;
         }
-        const dcel::FaceId f = hedges[h].incident_face;
+        const dcel::FaceId f = hedges[he_id].incident_face;
         if (f < 0 || f >= n_faces) {
             continue;
         }
-        const dcel::VertexId u = diagram.origin(h);
-        const dcel::VertexId v = diagram.target(h);
+        const dcel::VertexId u = diagram.origin(he_id);
+        const dcel::VertexId v = diagram.target(he_id);
         if (u == -1 || v == -1) {
             continue;
         }
         if (u == v) {
-            self_loops[static_cast<std::size_t>(f)][u].push_back(h);
+            self_loops[static_cast<std::size_t>(f)][u].push_back(he_id);
         } else {
-            outgoing[static_cast<std::size_t>(f)][u].push_back(h);
-            incoming[static_cast<std::size_t>(f)][v].push_back(h);
+            outgoing[static_cast<std::size_t>(f)][u].push_back(he_id);
+            incoming[static_cast<std::size_t>(f)][v].push_back(he_id);
         }
     }
 
+    // Signed CCW turn angle from incoming edge to outgoing edge at their shared vertex.
     auto turn_score = [&](dcel::HalfEdgeId h_in, dcel::HalfEdgeId h_out) {
         const auto& pu = verts[static_cast<std::size_t>(diagram.origin(h_in))].pos;
         const auto& pv = verts[static_cast<std::size_t>(diagram.target(h_in))].pos;
@@ -193,6 +245,8 @@ void relink_face_cycles(dcel::Dcel& diagram) {
         return turn;
     };
 
+    // Pair incoming and outgoing edges at each vertex of each face, splicing zero-length
+    // cocircular dual markers between them.
     for (dcel::FaceId f = 0; f < n_faces; ++f) {
         const auto fi = static_cast<std::size_t>(f);
         for (const auto& [v, ins] : incoming[fi]) {
@@ -314,16 +368,20 @@ std::optional<Box> bounding_box(const std::vector<geo::Point2>& sites, const dce
 
 std::optional<geo::Point2> ray_box_intersection(const geo::Point2& origin, const geo::Point2& dir,
                                                 const Box& box) {
+    geo::Point2 ndir{0.0, 0.0};
+    if (!normalize_dir(dir, ndir)) {
+        return std::nullopt;
+    }
     double tmin = 0.0;
     double tmax = std::numeric_limits<double>::infinity();
-    if (!line_box_slab(origin, dir, box, tmin, tmax)) {
+    if (!line_box_slab(origin, ndir, box, tmin, tmax)) {
         return std::nullopt;
     }
     const double t = inside_or_on(origin, box) ? tmax : tmin;
     if (!std::isfinite(t)) {
         return std::nullopt;
     }
-    const geo::Point2 hit{origin.x + t * dir.x, origin.y + t * dir.y};
+    const geo::Point2 hit{origin.x + t * ndir.x, origin.y + t * ndir.y};
     if (!std::isfinite(hit.x) || !std::isfinite(hit.y)) {
         return std::nullopt;
     }
@@ -359,10 +417,15 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
         return;
     }
 
-    const double w = box.xmax - box.xmin;
-    const double h = box.ymax - box.ymin;
-    const double min_dim = std::min(std::fabs(w), std::fabs(h));
+    const double box_w = box.xmax - box.xmin;
+    const double box_h = box.ymax - box.ymin;
+    const double min_dim = std::min(std::fabs(box_w), std::fabs(box_h));
     const double tol = 1e-12 * min_dim;
+
+    // Normalize with the same first-occurrence deduplication used by fortune::build().
+    int dup_removed = 0;
+    const std::vector<geo::Point2> unique_sites = geo::degeneracy::dedup(sites, dup_removed);
+    (void)dup_removed;
 
     // Single-site whole-box cell (Spec 06 R9).
     if (faces.size() == 1) {
@@ -382,15 +445,15 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
         return;
     }
 
-    std::vector<dcel::FaceId> site_to_face(sites.size(), -1);
+    std::vector<dcel::FaceId> site_to_face(unique_sites.size(), -1);
     for (dcel::FaceId f = 0; f < static_cast<dcel::FaceId>(faces.size()); ++f) {
         const int si = faces[static_cast<std::size_t>(f)].site_index;
-        if (si >= 0 && static_cast<std::size_t>(si) < sites.size()) {
+        if (si >= 0 && static_cast<std::size_t>(si) < unique_sites.size()) {
             site_to_face[static_cast<std::size_t>(si)] = f;
         }
     }
 
-    // Track boundary vertices on box perimeter, pre-populated with the 4 corners.
+    // Track canonical boundary vertices on box perimeter (only active-incident vertices).
     std::vector<dcel::VertexId> boundary_verts;
     auto find_or_add_boundary_vertex = [&](const geo::Point2& raw_p) -> dcel::VertexId {
         const geo::Point2 p = clamp_to_box(raw_p, box);
@@ -404,26 +467,19 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
         return vid;
     };
 
-    // Include any pre-existing vertices sitting on the box perimeter before adding corners.
-    for (dcel::VertexId v = 0; v < static_cast<dcel::VertexId>(diagram.vertices().size()); ++v) {
-        if (is_on_boundary(diagram.vertices()[static_cast<std::size_t>(v)].pos, box, tol)) {
-            boundary_verts.push_back(v);
-        }
-    }
-
     const dcel::HalfEdgeId orig_he_count =
         static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
-    for (dcel::HalfEdgeId h = 0; h < orig_he_count; ++h) {
-        if (!diagram.is_active(h)) {
+    for (dcel::HalfEdgeId he_id = 0; he_id < orig_he_count; ++he_id) {
+        if (!diagram.is_active(he_id)) {
             continue;
         }
-        const dcel::HalfEdgeId t = diagram.twin(h);
-        if (t < 0 || h > t) {
+        const dcel::HalfEdgeId t = diagram.twin(he_id);
+        if (t < 0 || he_id > t) {
             continue;
         }
 
-        const dcel::VertexId u = diagram.origin(h);
-        const dcel::VertexId v = diagram.target(h);
+        const dcel::VertexId u = diagram.origin(he_id);
+        const dcel::VertexId v = diagram.target(he_id);
 
         if (u != -1 && v != -1) {
             // Finite edge: keep zero-length cocircular diagonals inside the box (OC-3).
@@ -431,33 +487,41 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
             const geo::Point2 pv = diagram.vertices()[static_cast<std::size_t>(v)].pos;
             if (u == v || (is_zero(pu.x - pv.x) && is_zero(pu.y - pv.y))) {
                 if (!inside_or_on(pu, box, tol)) {
-                    diagram.remove_edge(h);
+                    diagram.remove_edge(he_id);
                 }
                 continue;
             }
             const auto clipped = clip_segment(pu, pv, box);
-            if (!clipped.has_value()) {
-                diagram.remove_edge(h);
+            if (!clipped.has_value() ||
+                on_same_boundary_side(clipped->first, clipped->second, box, tol)) {
+                diagram.remove_edge(he_id);
                 continue;
             }
             if (!inside_or_on(pu, box, tol)) {
                 const dcel::VertexId nu = find_or_add_boundary_vertex(clipped->first);
-                diagram.set_origin(h, nu);
+                diagram.set_origin(he_id, nu);
             }
             if (!inside_or_on(pv, box, tol)) {
                 const dcel::VertexId nv = find_or_add_boundary_vertex(clipped->second);
-                diagram.set_target(h, nv);
+                diagram.set_target(he_id, nv);
             }
         } else if (u != -1 || v != -1) {
             // One-sided ray: orient so ray_he starts at the finite origin and points outward.
-            const dcel::HalfEdgeId ray_he = (u != -1) ? h : t;
+            const dcel::HalfEdgeId ray_he = (u != -1) ? he_id : t;
             const dcel::VertexId orig = diagram.origin(ray_he);
             const geo::Point2 po = diagram.vertices()[static_cast<std::size_t>(orig)].pos;
-            const geo::Point2 dir = diagram.half_edges()[static_cast<std::size_t>(ray_he)].ray_dir;
+            const geo::Point2 raw_dir =
+                diagram.half_edges()[static_cast<std::size_t>(ray_he)].ray_dir;
+            geo::Point2 dir{0.0, 0.0};
+            if (!normalize_dir(raw_dir, dir)) {
+                diagram.remove_edge(ray_he);
+                continue;
+            }
 
             if (inside_or_on(po, box, tol)) {
                 const auto hit = ray_box_intersection(po, dir, box);
-                if (!hit.has_value()) {
+                if (!hit.has_value() || same_point(*hit, po, tol) ||
+                    on_same_boundary_side(po, *hit, box, tol)) {
                     diagram.remove_edge(ray_he);
                     continue;
                 }
@@ -474,7 +538,7 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
                     clamp_to_box({po.x + tmin * dir.x, po.y + tmin * dir.y}, box);
                 const geo::Point2 p1 =
                     clamp_to_box({po.x + tmax * dir.x, po.y + tmax * dir.y}, box);
-                if (same_point(p0, p1, tol)) {
+                if (same_point(p0, p1, tol) || on_same_boundary_side(p0, p1, box, tol)) {
                     diagram.remove_edge(ray_he);
                     continue;
                 }
@@ -486,36 +550,56 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
         } else {
             // Doubly-infinite bisector line (e.g., n == 2 or all_collinear).
             const dcel::FaceId fl_id =
-                diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
+                diagram.half_edges()[static_cast<std::size_t>(he_id)].incident_face;
             const dcel::FaceId fr_id =
                 diagram.half_edges()[static_cast<std::size_t>(t)].incident_face;
             if (fl_id < 0 || fr_id < 0) {
-                diagram.remove_edge(h);
+                diagram.remove_edge(he_id);
                 continue;
             }
             const int si_l = faces[static_cast<std::size_t>(fl_id)].site_index;
             const int si_r = faces[static_cast<std::size_t>(fr_id)].site_index;
-            const geo::Point2& fl = sites[static_cast<std::size_t>(si_l)];
-            const geo::Point2& fr = sites[static_cast<std::size_t>(si_r)];
+            const geo::Point2& fl = unique_sites[static_cast<std::size_t>(si_l)];
+            const geo::Point2& fr = unique_sites[static_cast<std::size_t>(si_r)];
             const geo::Point2 mid{0.5 * (fl.x + fr.x), 0.5 * (fl.y + fr.y)};
             // Keep left face (fl) to the left of dir.
-            const geo::Point2 dir{fl.y - fr.y, fr.x - fl.x};
+            geo::Point2 dir{0.0, 0.0};
+            if (!normalize_dir({fl.y - fr.y, fr.x - fl.x}, dir)) {
+                diagram.remove_edge(he_id);
+                continue;
+            }
             double tmin = -std::numeric_limits<double>::infinity();
             double tmax = std::numeric_limits<double>::infinity();
             if (!line_box_slab(mid, dir, box, tmin, tmax) || tmin >= tmax) {
-                diagram.remove_edge(h);
+                diagram.remove_edge(he_id);
                 continue;
             }
             const geo::Point2 p0 = clamp_to_box({mid.x + tmin * dir.x, mid.y + tmin * dir.y}, box);
             const geo::Point2 p1 = clamp_to_box({mid.x + tmax * dir.x, mid.y + tmax * dir.y}, box);
-            if (same_point(p0, p1, tol)) {
-                diagram.remove_edge(h);
+            if (same_point(p0, p1, tol) || on_same_boundary_side(p0, p1, box, tol)) {
+                diagram.remove_edge(he_id);
                 continue;
             }
             const dcel::VertexId nu = find_or_add_boundary_vertex(p0);
             const dcel::VertexId nv = find_or_add_boundary_vertex(p1);
-            diagram.set_origin(h, nu);
-            diagram.set_target(h, nv);
+            diagram.set_origin(he_id, nu);
+            diagram.set_target(he_id, nv);
+        }
+    }
+
+    // Collect and canonicalize any pre-existing active endpoints lying on the box perimeter.
+    for (dcel::HalfEdgeId he_id = 0; he_id < orig_he_count; ++he_id) {
+        if (!diagram.is_active(he_id)) {
+            continue;
+        }
+        const dcel::VertexId u = diagram.origin(he_id);
+        if (u != -1 && is_on_boundary(diagram.vertices()[static_cast<std::size_t>(u)].pos, box,
+                                      tol)) {
+            const dcel::VertexId canon =
+                find_or_add_boundary_vertex(diagram.vertices()[static_cast<std::size_t>(u)].pos);
+            if (canon != u) {
+                diagram.set_origin(he_id, canon);
+            }
         }
     }
 
@@ -554,7 +638,7 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
             continue;
         }
         const geo::Point2 mid{0.5 * (pa.x + pb.x), 0.5 * (pa.y + pb.y)};
-        const dcel::FaceId owner = nearest_site_face(mid, sites, site_to_face);
+        const dcel::FaceId owner = nearest_site_face(mid, unique_sites, site_to_face, box, tol);
         diagram.make_edge(a, b, owner, -1);
     }
 
