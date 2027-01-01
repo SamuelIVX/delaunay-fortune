@@ -38,6 +38,7 @@ add_library(fortune
     src/fortune/event_queue.cpp
     src/fortune/beachline.cpp
     src/fortune/fortune.cpp
+    src/fortune/clip.cpp
 )
 target_link_libraries(fortune PUBLIC geo dcel)
 target_include_directories(fortune PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -76,6 +77,11 @@ add_executable(differential_test test/differential_test.cpp)
 target_link_libraries(differential_test PRIVATE fortune dcel oracle)
 target_include_directories(differential_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
 add_test(NAME differential_test COMMAND differential_test)
+
+add_executable(clip_test test/clip_test.cpp)
+target_link_libraries(clip_test PRIVATE fortune dcel oracle)
+target_include_directories(clip_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
+add_test(NAME clip_test COMMAND clip_test)
 
 add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
 target_link_libraries(predicate_fuzz PRIVATE geo)

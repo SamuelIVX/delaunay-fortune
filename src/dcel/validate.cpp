@@ -60,9 +60,25 @@ Report check(const Dcel& dcel) {
     }
 
     // (c) Every bounded face cycle must close cleanly with consistent incident_face.
+    // Fallback to any active half-edge of face f if faces[f].a_boundary was tombstoned.
+    std::vector<HalfEdgeId> face_start(faces.size(), -1);
+    for (HalfEdgeId h = 0; h < n_he; ++h) {
+        if (!hedges[h].active) {
+            continue;
+        }
+        const FaceId fi = hedges[h].incident_face;
+        if (fi >= 0 && fi < static_cast<FaceId>(faces.size()) &&
+            face_start[static_cast<std::size_t>(fi)] == -1) {
+            face_start[static_cast<std::size_t>(fi)] = h;
+        }
+    }
+
     int bounded_faces = 0;
     for (FaceId f = 0; f < static_cast<FaceId>(faces.size()); ++f) {
-        const HalfEdgeId start = faces[f].a_boundary;
+        HalfEdgeId start = faces[f].a_boundary;
+        if (start == -1 || !dcel.is_active(start)) {
+            start = face_start[static_cast<std::size_t>(f)];
+        }
         if (start == -1 || !dcel.is_active(start)) {
             continue;
         }
