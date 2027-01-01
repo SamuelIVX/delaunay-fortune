@@ -5,13 +5,16 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <locale>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "fortune/clip.hpp"
 #include "fortune/fortune.hpp"
+#include "geo/degeneracy.hpp"
 #include "geo/point.hpp"
 #include "oracle/bowyer_watson.hpp"
 #include "viz/render.hpp"
@@ -61,21 +64,118 @@ bool parse_sites_file(const std::string& path, std::vector<geo::Point2>& out, st
     return true;
 }
 
+std::string serialize_json(const dcel::Dcel& diagram, const oracle::Triangulation& tri,
+                           const fortune::clip::Box& box) {
+    std::ostringstream out;
+    out.imbue(std::locale::classic());
+    out << std::setprecision(10);
+
+    out << "{\n";
+    out << "  \"box\": {\"xmin\": " << box.xmin << ", \"ymin\": " << box.ymin
+        << ", \"xmax\": " << box.xmax << ", \"ymax\": " << box.ymax << "},\n";
+
+    out << "  \"sites\": [";
+    for (std::size_t i = 0; i < tri.sites.size(); ++i) {
+        if (i > 0) {
+            out << ", ";
+        }
+        out << "[" << tri.sites[i].x << ", " << tri.sites[i].y << "]";
+    }
+    out << "],\n";
+
+    const auto& verts = diagram.vertices();
+    const auto& faces = diagram.faces();
+    out << "  \"cells\": [\n";
+    bool first_cell = true;
+    for (dcel::FaceId f = 0; f < static_cast<dcel::FaceId>(faces.size()); ++f) {
+        const auto cycle = diagram.face_cycle(f);
+        if (cycle.items.size() < 3) {
+            continue;
+        }
+        std::vector<geo::Point2> poly;
+        for (dcel::HalfEdgeId h : cycle.items) {
+            const dcel::VertexId u = diagram.origin(h);
+            const dcel::VertexId v = diagram.target(h);
+            if (u < 0 || v < 0 || u == v) {
+                continue;
+            }
+            poly.push_back(verts[static_cast<std::size_t>(u)].pos);
+        }
+        if (poly.size() < 3) {
+            continue;
+        }
+        if (!first_cell) {
+            out << ",\n";
+        }
+        first_cell = false;
+        out << "    {\"site\": " << faces[static_cast<std::size_t>(f)].site_index
+            << ", \"poly\": [";
+        for (std::size_t i = 0; i < poly.size(); ++i) {
+            if (i > 0) {
+                out << ", ";
+            }
+            out << "[" << poly[i].x << ", " << poly[i].y << "]";
+        }
+        out << "]}";
+    }
+    out << "\n  ],\n";
+
+    out << "  \"delaunay\": [";
+    for (std::size_t i = 0; i < tri.tris.size(); ++i) {
+        if (i > 0) {
+            out << ", ";
+        }
+        const auto& t = tri.tris[i];
+        out << "[" << t.a << ", " << t.b << ", " << t.c << "]";
+    }
+    out << "],\n";
+
+    const auto& hedges = diagram.half_edges();
+    out << "  \"voronoi_edges\": [";
+    bool first_edge = true;
+    for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
+        if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::HalfEdgeId t = diagram.twin(h);
+        if (t < 0 || h > t) {
+            continue;
+        }
+        const dcel::VertexId u = diagram.origin(h);
+        const dcel::VertexId v = diagram.target(h);
+        if (u < 0 || v < 0 || u == v) {
+            continue;
+        }
+        if (!first_edge) {
+            out << ", ";
+        }
+        first_edge = false;
+        const auto& a = verts[static_cast<std::size_t>(u)].pos;
+        const auto& b = verts[static_cast<std::size_t>(v)].pos;
+        out << "[" << a.x << ", " << a.y << ", " << b.x << ", " << b.y << "]";
+    }
+    out << "]\n}\n";
+    return out.str();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 3) {
-        std::cerr << "usage: render_main <sites_file> <output.svg> [--overlay]\n";
+        std::cerr << "usage: render_main <sites_file> <output> [--overlay | --json]\n";
         return EXIT_FAILURE;
     }
 
     const std::string input_path = argv[1];
     const std::string output_path = argv[2];
     bool overlay = false;
+    bool json_out = false;
     for (int i = 3; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--overlay") {
             overlay = true;
+        } else if (arg == "--json") {
+            json_out = true;
         } else {
             std::cerr << "unknown option: " << arg << "\n";
             return EXIT_FAILURE;
@@ -95,26 +195,34 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
 
+    fortune::clip::Box clip_box{0.0, 0.0, 1.0, 1.0};
     if (!sites.empty()) {
         const auto box = fortune::clip::bounding_box(sites, fres.diagram);
         if (!box.has_value()) {
             std::cerr << "error: bounding box overflowed finite double\n";
             return EXIT_FAILURE;
         }
-        fortune::clip::clip_to_box(sites, fres.diagram, *box);
+        clip_box = *box;
+        fortune::clip::clip_to_box(sites, fres.diagram, clip_box);
     }
 
-    viz::RenderOpts opts;
-    std::string svg;
-    if (overlay) {
+    std::string payload;
+    if (json_out) {
         const oracle::BuildResult ores = oracle::triangulate(sites);
         if (ores.status == oracle::BuildResult::Status::UnsupportedOverflow) {
             std::cerr << "error: Delaunay oracle overflowed finite double\n";
             return EXIT_FAILURE;
         }
-        svg = viz::render_overlay(fres.diagram, ores.tri, opts);
+        payload = serialize_json(fres.diagram, ores.tri, clip_box);
+    } else if (overlay) {
+        const oracle::BuildResult ores = oracle::triangulate(sites);
+        if (ores.status == oracle::BuildResult::Status::UnsupportedOverflow) {
+            std::cerr << "error: Delaunay oracle overflowed finite double\n";
+            return EXIT_FAILURE;
+        }
+        payload = viz::render_overlay(fres.diagram, ores.tri, viz::RenderOpts{});
     } else {
-        svg = viz::render_voronoi(fres.diagram, sites, opts);
+        payload = viz::render_voronoi(fres.diagram, sites, viz::RenderOpts{});
     }
 
     if (!validate_cli_path(output_path, err)) {
@@ -126,7 +234,7 @@ int main(int argc, char** argv) {
         std::cerr << "error: cannot open output file: " << output_path << "\n";
         return EXIT_FAILURE;
     }
-    out << svg;
+    out << payload;
     out.close();
     if (!out.good()) {
         std::cerr << "error: failed writing output file: " << output_path << "\n";

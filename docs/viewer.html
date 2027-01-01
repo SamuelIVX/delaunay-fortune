@@ -1,0 +1,588 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>delaunay-fortune — Interactive 3D Viewer</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: rgba(15, 23, 42, 0.86);
+      --border: rgba(148, 163, 184, 0.25);
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
+    #canvas { width: 100%; height: 100%; display: block; }
+    .hud {
+      position: fixed; top: 16px; left: 16px; width: 290px;
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 12px;
+      padding: 14px 16px; z-index: 10; font-size: 13px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    }
+    .hud h1 { font-size: 15px; font-weight: 600; margin-bottom: 4px; letter-spacing: -0.01em; }
+    .hud .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; line-height: 1.4; }
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+    .tabs button, .btn {
+      background: rgba(30, 41, 59, 0.9); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px;
+      padding: 7px 8px; font-size: 12px; font-weight: 500; cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .tabs button.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #fff; }
+    .tabs button:hover, .btn:hover { border-color: var(--accent); }
+    .control { margin-bottom: 10px; }
+    .control label { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
+    .control input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .row > * { flex: 1; }
+    .check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin: 6px 0; cursor: pointer; }
+    .check input { accent-color: var(--accent); }
+    .info { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted); line-height: 1.45; }
+    .info strong { color: var(--text); }
+    .file-label { display: block; text-align: center; margin-top: 8px; }
+    input[type="file"] { display: none; }
+    .legend { position: fixed; bottom: 14px; right: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: var(--muted); }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="hud">
+    <h1>delaunay-fortune · 3D</h1>
+    <p class="sub">Interactive Voronoi prisms, paraboloid lifting, and Fortune's 3D cone sweep.</p>
+
+    <div class="tabs">
+      <button id="tab-prisms" class="active">Prisms</button>
+      <button id="tab-paraboloid">Paraboloid</button>
+      <button id="tab-cones">Cones</button>
+    </div>
+
+    <div id="ctrl-prisms">
+      <div class="row">
+        <button id="btn-area" class="btn">Height: Area</button>
+        <button id="btn-dist" class="btn">Height: Dist</button>
+      </div>
+      <div class="control">
+        <label><span>Height scale</span><span id="val-height">1.0x</span></label>
+        <input id="rng-height" type="range" min="0.15" max="2.5" step="0.05" value="1.0" />
+      </div>
+      <label class="check"><input id="chk-dual" type="checkbox" checked />Show Delaunay overlay</label>
+      <div class="info" id="prism-info">Click any Voronoi prism to highlight it and its Delaunay neighbors.</div>
+    </div>
+
+    <div id="ctrl-paraboloid" style="display:none">
+      <div class="control">
+        <label><span>Lift factor (x² + z²)</span><span id="val-lift">1.00</span></label>
+        <input id="rng-lift" type="range" min="0" max="1" step="0.01" value="1.0" />
+      </div>
+      <label class="check"><input id="chk-bowl" type="checkbox" checked />Show paraboloid bowl</label>
+      <div class="info">Lifting every site (x, y) to (x, y, x² + y²) turns empty circumcircles into lower-hull faces of the 3D bowl.</div>
+    </div>
+
+    <div id="ctrl-cones" style="display:none">
+      <div class="control">
+        <label><span>Sweep position</span><span id="val-sweep">0.20</span></label>
+        <input id="rng-sweep" type="range" min="-1.1" max="1.15" step="0.01" value="0.20" />
+      </div>
+      <div class="row">
+        <button id="btn-play" class="btn">Pause</button>
+        <button id="btn-reset-sweep" class="btn">Reset</button>
+      </div>
+      <label class="check"><input id="chk-plane" type="checkbox" checked />Show sweep plane</label>
+      <div class="info">Each site projects a 3D cone. As the sweep plane glides across, the visible cone seams trace the parabolic beach line and Voronoi edges.</div>
+    </div>
+
+    <label class="btn file-label">
+      Load JSON (<code>render_main --json</code>)
+      <input id="file-input" type="file" accept=".json,application/json" />
+    </label>
+  </div>
+
+  <div class="legend">Drag: orbit · Scroll: zoom · Right-drag: pan</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const DEFAULT_DATA = {
+      "box": {"xmin": -269.1816093, "ymin": -108.6603843, "xmax": 127.0126834, "ymax": 655.1906447},
+      "sites": [[-31.333, -2.876], [-38.915, -14.201], [-7.513, 32.348], [-25.32, -25.595], [7.627, -17.865], [14.942, -33.87], [12.818, -15.827], [-19.624, 20.104], [34.893, 28.594], [-5.977, -21.721], [18.726, -12.993], [-12.31, -22.442], [-3.691, -26.879], [23.309, -10.09], [18.936, -14.786], [27.405, 21.567], [30.557, 28.83], [-35.053, -1.933], [2.012, -18.121], [39.797, -6.845], [5.441, 20.748], [-18.172, -34.217], [24.24, 8.98], [19.798, 0.223], [-34.54, -21.613], [-37.176, -15.763], [10.419, 0.559], [-32.793, -37.742], [10.155, 8.802], [-13.043, -38.888], [-37.731, 10.256], [10.774, 1.053], [0.118, 25.741], [-2.998, 25.9], [-9.568, -25.155], [-1.799, -20.774], [-37.972, 16.017], [-19.212, 11.14], [7.047, -27.798], [-11.084, 12.847], [-21.53, 22.736], [-15.022, -5.713]],
+      "cells": [
+        {"site": 0, "poly": [[-31.2417123, 5.293050615], [-34.80249885, -8.753742538], [-33.33415747, -9.736785747], [-25.22342372, -13.41421395], [-24.74152348, -13.28667022], [-22.17741398, 1.455377733], [-28.2823217, 6.734885907]]},
+        {"site": 1, "poly": [[-34.80249885, -8.753742538], [-59.61866689, -0.9415448707], [-205.5273569, 6.122113345], [-269.1816093, 8.108543951], [-269.1816093, -86.64995989], [-61.83836175, -32.72891314], [-45.12495758, -22.86367524], [-33.33415747, -9.736785747]]},
+        {"site": 2, "poly": [[13.18069992, 48.53860377], [63.35843095, 591.5363923], [68.99343693, 655.1906447], [-269.1816093, 655.1906447], [-269.1816093, 483.816866], [-60.46916144, 94.54661615], [-13.72568442, 26.38147701], [-11.83830977, 24.51460389], [-1.123807273, 32.01708199]]},
+        {"site": 3, "poly": [[-25.22342372, -13.41421395], [-25.86143456, -14.1835647], [-32.49842492, -29.55098086], [-26.08042611, -33.49942123], [-18.11724241, -26.8976076], [-20.93849555, -15.25647112], [-24.74152348, -13.28667022]]},
+        {"site": 4, "poly": [[12.69525838, -23.14437525], [6.878307335, -8.327990126], [4.361462143, -7.946583712], [5.03396659, -22.69702307]]},
+        {"site": 5, "poly": [[15.7689323, -24.62613719], [2.042367257, -42.47383663], [13.91029995, -108.6603843], [123.3817892, -108.6603843], [36.0312228, -28.32372091], [17.42950843, -24.43065619]]},
+        {"site": 6, "poly": [[15.69832266, -14.25640588], [12.46236641, -7.510453343], [6.878307335, -8.327990126], [12.69525838, -23.14437525], [15.7689323, -24.62613719], [17.42950843, -24.43065619]]},
+        {"site": 7, "poly": [[-13.72568442, 26.38147701], [-28.30047567, 15.82693593], [-28.1652726, 15.21996114], [-15.94357587, 15.78169018], [-10.87377466, 21.74780597], [-11.83830977, 24.51460389]]},
+        {"site": 8, "poly": [[63.35843095, 591.5363923], [32.45178468, 23.69224731], [43.66030409, 11.74840308], [127.0126834, 23.2825905], [127.0126834, 655.1906447], [68.99343693, 655.1906447]]},
+        {"site": 9, "poly": [[-3.345626027, -23.64036004], [-6.151717078, -11.26037228], [-10.12018296, -13.5026745], [-9.15347441, -21.99388844], [-6.318871276, -24.95808758]]},
+        {"site": 10, "poly": [[22.25105981, -13.48893527], [17.66940182, -6.255818308], [14.87848968, -6.029436814], [12.46236641, -7.510453343], [15.69832266, -14.25640588]]},
+        {"site": 11, "poly": [[-10.12018296, -13.5026745], [-20.93849555, -15.25647112], [-18.11724241, -26.8976076], [-15.36232043, -28.26910252], [-9.15347441, -21.99388844]]},
+        {"site": 12, "poly": [[-3.345626027, -23.64036004], [-6.318871276, -24.95808758], [-8.592298724, -32.70804878], [0.6054385103, -39.87077995], [1.856523101, -25.25255761]]},
+        {"site": 13, "poly": [[30.2732285, -1.964919881], [17.66940182, -6.255818308], [22.25105981, -13.48893527], [34.85038108, -25.22165076]]},
+        {"site": 14, "poly": [[22.25105981, -13.48893527], [15.69832266, -14.25640588], [17.42950843, -24.43065619], [36.0312228, -28.32372091], [34.85038108, -25.22165076]]},
+        {"site": 15, "poly": [[32.45178468, 23.69224731], [16.06327843, 30.80453861], [16.53247091, 18.22170148], [17.08908852, 17.46951552], [42.26383493, 11.13932783], [43.66030409, 11.74840308]]},
+        {"site": 16, "poly": [[63.35843095, 591.5363923], [13.18069992, 48.53860377], [14.48155564, 35.71997409], [16.06327843, 30.80453861], [32.45178468, 23.69224731]]},
+        {"site": 17, "poly": [[-31.2417123, 5.293050615], [-59.61866689, -0.9415448707], [-34.80249885, -8.753742538]]},
+        {"site": 18, "poly": [[4.361462143, -7.946583712], [-1.644055761, -5.243779161], [-5.804887486, -10.95586875], [3.077337118, -23.71506889], [5.03396659, -22.69702307]]},
+        {"site": 19, "poly": [[42.26383493, 11.13932783], [30.98632986, 0.05280989679], [30.2732285, -1.964919881], [34.85038108, -25.22165076], [36.0312228, -28.32372091], [123.3817892, -108.6603843], [127.0126834, -108.6603843], [127.0126834, 23.2825905], [43.66030409, 11.74840308]]},
+        {"site": 20, "poly": [[14.48155564, 35.71997409], [-1.821751005, 18.33914068], [-2.795772014, 16.74368973], [-0.322401057, 11.57061606], [16.53247091, 18.22170148], [16.06327843, 30.80453861]]},
+        {"site": 21, "poly": [[-18.11724241, -26.8976076], [-26.08042611, -33.49942123], [-23.30625505, -45.00613191], [-11.44821337, -31.98538779], [-15.36232043, -28.26910252]]},
+        {"site": 22, "poly": [[42.26383493, 11.13932783], [17.08908852, 17.46951552], [17.22095131, 7.035316638], [30.98632986, 0.05280989679]]},
+        {"site": 23, "poly": [[30.98632986, 0.05280989679], [17.22095131, 7.035316638], [15.71914223, 5.347247521], [15.00975041, -2.365465378], [14.87848968, -6.029436814], [17.66940182, -6.255818308], [30.2732285, -1.964919881]]},
+        {"site": 24, "poly": [[-25.86143456, -14.1835647], [-45.12495758, -22.86367524], [-61.83836175, -32.72891314], [-32.49842492, -29.55098086]]},
+        {"site": 25, "poly": [[-33.33415747, -9.736785747], [-45.12495758, -22.86367524], [-25.86143456, -14.1835647], [-25.22342372, -13.41421395]]},
+        {"site": 26, "poly": [[15.00975041, -2.365465378], [5.421772745, 4.524680517], [-1.707797949, 4.296340512], [-3.306358553, 1.498989546], [-1.644055761, -5.243779161], [4.361462143, -7.946583712], [6.878307335, -8.327990126], [12.46236641, -7.510453343], [14.87848968, -6.029436814]]},
+        {"site": 27, "poly": [[-32.49842492, -29.55098086], [-61.83836175, -32.72891314], [-269.1816093, -86.64995989], [-269.1816093, -108.6603843], [-26.99981319, -108.6603843], [-23.30625505, -45.00613191], [-26.08042611, -33.49942123]]},
+        {"site": 28, "poly": [[16.53247091, 18.22170148], [-0.322401057, 11.57061606], [-1.707797949, 4.296340512], [5.421772745, 4.524680517], [15.71914223, 5.347247521], [17.22095131, 7.035316638], [17.08908852, 17.46951552]]},
+        {"site": 29, "poly": [[-11.44821337, -31.98538779], [-23.30625505, -45.00613191], [-26.99981319, -108.6603843], [13.91029995, -108.6603843], [2.042367257, -42.47383663], [0.6054385103, -39.87077995], [-8.592298724, -32.70804878]]},
+        {"site": 30, "poly": [[-28.60636272, 13.52325197], [-205.5273569, 6.122113345], [-59.61866689, -0.9415448707], [-31.2417123, 5.293050615], [-28.2823217, 6.734885907]]},
+        {"site": 31, "poly": [[15.71914223, 5.347247521], [5.421772745, 4.524680517], [15.00975041, -2.365465378]]},
+        {"site": 32, "poly": [[13.18069992, 48.53860377], [-1.123807273, 32.01708199], [-1.821751005, 18.33914068], [14.48155564, 35.71997409]]},
+        {"site": 33, "poly": [[-1.123807273, 32.01708199], [-11.83830977, 24.51460389], [-10.87377466, 21.74780597], [-2.795772014, 16.74368973], [-1.821751005, 18.33914068]]},
+        {"site": 34, "poly": [[-9.15347441, -21.99388844], [-15.36232043, -28.26910252], [-11.44821337, -31.98538779], [-8.592298724, -32.70804878], [-6.318871276, -24.95808758]]},
+        {"site": 35, "poly": [[3.077337118, -23.71506889], [-5.804887486, -10.95586875], [-6.151717078, -11.26037228], [-3.345626027, -23.64036004], [1.856523101, -25.25255761]]},
+        {"site": 36, "poly": [[-28.30047567, 15.82693593], [-60.46916144, 94.54661615], [-269.1816093, 483.816866], [-269.1816093, 8.108543951], [-205.5273569, 6.122113345], [-28.60636272, 13.52325197], [-28.1652726, 15.21996114]]},
+        {"site": 37, "poly": [[-15.94357587, 15.78169018], [-28.1652726, 15.21996114], [-28.60636272, 13.52325197], [-28.2823217, 6.734885907], [-22.17741398, 1.455377733], [-13.39348258, 3.639242478]]},
+        {"site": 38, "poly": [[12.69525838, -23.14437525], [5.03396659, -22.69702307], [3.077337118, -23.71506889], [1.856523101, -25.25255761], [0.6054385103, -39.87077995], [2.042367257, -42.47383663], [15.7689323, -24.62613719]]},
+        {"site": 39, "poly": [[-10.87377466, 21.74780597], [-15.94357587, 15.78169018], [-13.39348258, 3.639242478], [-3.306358553, 1.498989546], [-1.707797949, 4.296340512], [-0.322401057, 11.57061606], [-2.795772014, 16.74368973]]},
+        {"site": 40, "poly": [[-13.72568442, 26.38147701], [-60.46916144, 94.54661615], [-28.30047567, 15.82693593]]},
+        {"site": 41, "poly": [[-13.39348258, 3.639242478], [-22.17741398, 1.455377733], [-24.74152348, -13.28667022], [-20.93849555, -15.25647112], [-10.12018296, -13.5026745], [-6.151717078, -11.26037228], [-5.804887486, -10.95586875], [-1.644055761, -5.243779161], [-3.306358553, 1.498989546]]}
+      ],
+      "delaunay": [[1, 30, 36], [30, 1, 17], [25, 1, 24], [24, 1, 27], [1, 25, 0], [17, 1, 0], [30, 17, 0], [0, 25, 3], [24, 27, 3], [25, 24, 3], [40, 36, 7], [7, 36, 37], [30, 0, 37], [36, 30, 37], [3, 27, 21], [0, 3, 41], [37, 0, 41], [21, 27, 29], [3, 21, 11], [41, 3, 11], [7, 37, 39], [37, 41, 39], [11, 21, 34], [21, 29, 34], [36, 40, 2], [40, 7, 2], [11, 34, 9], [41, 11, 9], [9, 34, 12], [34, 29, 12], [2, 7, 33], [7, 39, 33], [9, 12, 35], [41, 9, 35], [2, 33, 32], [41, 35, 18], [32, 33, 20], [33, 39, 20], [12, 29, 38], [18, 35, 38], [35, 12, 38], [18, 38, 4], [20, 39, 28], [18, 4, 26], [28, 39, 26], [39, 41, 26], [41, 18, 26], [28, 26, 31], [4, 38, 6], [26, 4, 6], [6, 38, 5], [38, 29, 5], [26, 6, 10], [6, 5, 14], [10, 6, 14], [26, 10, 23], [28, 31, 23], [31, 26, 23], [10, 14, 13], [23, 10, 13], [28, 23, 22], [20, 28, 15], [28, 22, 15], [2, 32, 16], [20, 15, 16], [32, 20, 16], [2, 16, 8], [16, 15, 8], [8, 15, 19], [13, 14, 19], [14, 5, 19], [15, 22, 19], [22, 23, 19], [23, 13, 19]]
+    };
+
+    const canvas = document.getElementById('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0f172a);
+
+    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(2.4, 2.3, 2.8);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+
+    scene.add(new THREE.AmbientLight(0xcbd5e1, 0.65));
+    const key = new THREE.DirectionalLight(0xffffff, 1.15);
+    key.position.set(4, 7, 3);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    fill.position.set(-4, 2, -3);
+    scene.add(fill);
+
+    const grid = new THREE.GridHelper(3.2, 16, 0x334155, 0x1e293b);
+    grid.position.y = -0.002;
+    scene.add(grid);
+
+    const groups = {
+      prisms: new THREE.Group(),
+      paraboloid: new THREE.Group(),
+      cones: new THREE.Group(),
+    };
+    scene.add(groups.prisms, groups.paraboloid, groups.cones);
+
+    let data = DEFAULT_DATA;
+    let normSites = [];
+    let neighbors = [];
+    let prismMeshes = [];
+    let selectedSite = -1;
+    let heightMode = 'area';
+    let heightScale = 1.0;
+    let mode = 'prisms';
+    let playing = true;
+    let sweepPos = 0.2;
+    let paraMesh = null, paraEdges = null, paraPts = null, bowlMesh = null;
+    let sweepPlane = null, beachLine = null, coneMeshes = [];
+
+    function polyArea(pts) {
+      let a = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], q = pts[(i + 1) % pts.length];
+        a += p[0] * q[1] - q[0] * p[1];
+      }
+      return Math.abs(a) * 0.5;
+    }
+
+    function clipPolyHalfPlane(poly, nx, ny, c) {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const da = nx * a[0] + ny * a[1] - c;
+        const db = nx * b[0] + ny * b[1] - c;
+        if (da <= 0) out.push(a);
+        if ((da <= 0) !== (db <= 0)) {
+          const t = da / (da - db);
+          out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+      }
+      return out;
+    }
+
+    function clipPolyBox(poly, b) {
+      let p = poly;
+      p = clipPolyHalfPlane(p, -1, 0, -b);
+      p = clipPolyHalfPlane(p, 1, 0, b);
+      p = clipPolyHalfPlane(p, 0, -1, -b);
+      p = clipPolyHalfPlane(p, 0, 1, b);
+      return p;
+    }
+
+    function clearGroup(g) {
+      while (g.children.length) {
+        const c = g.children[0];
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) {
+          if (Array.isArray(c.material)) c.material.forEach(m => m.dispose());
+          else c.material.dispose();
+        }
+        g.remove(c);
+      }
+    }
+
+    function normalizeData(raw) {
+      let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+      for (const [x, y] of raw.sites) {
+        minx = Math.min(minx, x); maxx = Math.max(maxx, x);
+        miny = Math.min(miny, y); maxy = Math.max(maxy, y);
+      }
+      const cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5;
+      const span = Math.max(maxx - minx, maxy - miny, 1e-6);
+      const s = 2.0 / span;
+      const map = ([x, y]) => [(x - cx) * s, (y - cy) * s];
+
+      normSites = raw.sites.map(map);
+      neighbors = raw.sites.map(() => new Set());
+      for (const [a, b, c] of raw.delaunay) {
+        neighbors[a].add(b); neighbors[a].add(c);
+        neighbors[b].add(a); neighbors[b].add(c);
+        neighbors[c].add(a); neighbors[c].add(b);
+      }
+      return map;
+    }
+
+    function colorForIndex(i, total) {
+      const hue = 0.52 + (i / Math.max(total, 1)) * 0.16;
+      return new THREE.Color().setHSL(hue, 0.72, 0.48);
+    }
+
+    function buildPrisms(map) {
+      clearGroup(groups.prisms);
+      prismMeshes = [];
+      const clipBound = 1.25;
+      const rawHeights = data.cells.map(cell => {
+        const poly = clipPolyBox(cell.poly.map(map), clipBound);
+        const area = polyArea(poly);
+        const [sx, sy] = normSites[cell.site];
+        const dist = Math.hypot(sx, sy);
+        return heightMode === 'area' ? area : dist;
+      });
+      const maxH = Math.max(...rawHeights, 1e-4);
+
+      data.cells.forEach((cell, idx) => {
+        const poly = clipPolyBox(cell.poly.map(map), clipBound);
+        if (poly.length < 3) return;
+        const shape = new THREE.Shape();
+        poly.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+        shape.closePath();
+
+        const h = (0.08 + 0.85 * (rawHeights[idx] / maxH)) * heightScale;
+        const geom = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.008, bevelSegments: 1 });
+        geom.rotateX(-Math.PI / 2);
+
+        const baseColor = colorForIndex(cell.site, data.sites.length);
+        const mat = new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.38, metalness: 0.15, transparent: true, opacity: 0.92 });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.userData = { site: cell.site, baseColor, height: h };
+        groups.prisms.add(mesh);
+        prismMeshes.push(mesh);
+
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geom), new THREE.LineBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.55 }));
+        groups.prisms.add(edges);
+
+        const [sx, sy] = normSites[cell.site];
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+        dot.position.set(sx, h + 0.02, -sy);
+        groups.prisms.add(dot);
+      });
+
+      if (document.getElementById('chk-dual').checked) {
+        const pos = [];
+        for (const [a, b, c] of data.delaunay) {
+          const pairs = [[a, b], [b, c], [c, a]];
+          for (const [u, v] of pairs) {
+            const p = normSites[u], q = normSites[v];
+            pos.push(p[0], 0.015, -p[1], q[0], 0.015, -q[1]);
+          }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        groups.prisms.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })));
+      }
+      applySelection();
+    }
+
+    function applySelection() {
+      const info = document.getElementById('prism-info');
+      for (const m of prismMeshes) {
+        const s = m.userData.site;
+        if (selectedSite === -1) {
+          m.material.color.copy(m.userData.baseColor);
+          m.material.emissive.setHex(0x000000);
+        } else if (s === selectedSite) {
+          m.material.color.setHex(0xf59e0b);
+          m.material.emissive.setHex(0x451a03);
+        } else if (neighbors[selectedSite].has(s)) {
+          m.material.color.setHex(0x38bdf8);
+          m.material.emissive.setHex(0x0c4a6e);
+        } else {
+          m.material.color.copy(m.userData.baseColor).multiplyScalar(0.4);
+          m.material.emissive.setHex(0x000000);
+        }
+      }
+      if (selectedSite === -1) {
+        info.innerHTML = 'Click any Voronoi prism to highlight it and its Delaunay neighbors.';
+      } else {
+        info.innerHTML = `Selected <strong>site #${selectedSite}</strong> · <strong>${neighbors[selectedSite].size}</strong> Delaunay neighbors (cyan).`;
+      }
+    }
+
+    function buildParaboloid() {
+      clearGroup(groups.paraboloid);
+      const triCount = data.delaunay.length;
+      const positions = new Float32Array(triCount * 9);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
+      paraMesh = new THREE.Mesh(g, mat);
+      groups.paraboloid.add(paraMesh);
+
+      const ePos = new Float32Array(triCount * 18);
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xe0f2fe }));
+      groups.paraboloid.add(paraEdges);
+
+      const pPos = new Float32Array(normSites.length * 3);
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xf59e0b, size: 0.065 }));
+      groups.paraboloid.add(paraPts);
+
+      const bowlGeom = new THREE.PlaneGeometry(2.6, 2.6, 28, 28);
+      bowlGeom.rotateX(-Math.PI / 2);
+      const bp = bowlGeom.attributes.position;
+      for (let i = 0; i < bp.count; i++) {
+        const x = bp.getX(i), z = bp.getZ(i);
+        bp.setY(i, 0.45 * (x * x + z * z));
+      }
+      bowlGeom.computeVertexNormals();
+      bowlMesh = new THREE.Mesh(bowlGeom, new THREE.MeshBasicMaterial({ color: 0x475569, wireframe: true, transparent: true, opacity: 0.3 }));
+      groups.paraboloid.add(bowlMesh);
+
+      updateParaboloid();
+    }
+
+    function updateParaboloid() {
+      const lift = parseFloat(document.getElementById('rng-lift').value);
+      document.getElementById('val-lift').textContent = lift.toFixed(2);
+      if (bowlMesh) bowlMesh.visible = document.getElementById('chk-bowl').checked;
+      if (!paraMesh) return;
+
+      const liftY = (x, y) => lift * 0.45 * (x * x + y * y);
+      const pos = paraMesh.geometry.attributes.position.array;
+      const epos = paraEdges.geometry.attributes.position.array;
+      data.delaunay.forEach(([a, b, c], idx) => {
+        const pts = [normSites[a], normSites[b], normSites[c]];
+        pts.forEach(([x, y], k) => {
+          const o = idx * 9 + k * 3;
+          pos[o] = x; pos[o + 1] = liftY(x, y); pos[o + 2] = -y;
+        });
+        const pairs = [[0, 1], [1, 2], [2, 0]];
+        pairs.forEach(([u, v], k) => {
+          const o = idx * 18 + k * 6;
+          epos[o] = pts[u][0]; epos[o + 1] = liftY(pts[u][0], pts[u][1]); epos[o + 2] = -pts[u][1];
+          epos[o + 3] = pts[v][0]; epos[o + 4] = liftY(pts[v][0], pts[v][1]); epos[o + 5] = -pts[v][1];
+        });
+      });
+      paraMesh.geometry.attributes.position.needsUpdate = true;
+      paraMesh.geometry.computeVertexNormals();
+      paraEdges.geometry.attributes.position.needsUpdate = true;
+
+      const ppos = paraPts.geometry.attributes.position.array;
+      normSites.forEach(([x, y], i) => {
+        ppos[i * 3] = x; ppos[i * 3 + 1] = liftY(x, y); ppos[i * 3 + 2] = -y;
+      });
+      paraPts.geometry.attributes.position.needsUpdate = true;
+    }
+
+    function buildCones() {
+      clearGroup(groups.cones);
+      coneMeshes = [];
+      const h = 1.15;
+      const coneGeom = new THREE.ConeGeometry(h, h, 24, 1, true);
+      coneGeom.rotateX(Math.PI);
+      coneGeom.translate(0, h * 0.5, 0);
+
+      normSites.forEach(([x, y], i) => {
+        const mat = new THREE.MeshStandardMaterial({ color: colorForIndex(i, normSites.length), transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false });
+        const cone = new THREE.Mesh(coneGeom, mat);
+        cone.position.set(x, 0, -y);
+        cone.userData = { sy: y };
+        groups.cones.add(cone);
+        coneMeshes.push(cone);
+
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+        dot.position.set(x, 0.02, -y);
+        groups.cones.add(dot);
+      });
+
+      const spGeom = new THREE.PlaneGeometry(2.8, 1.5);
+      spGeom.rotateY(0);
+      sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+      sweepPlane.position.y = 0.65;
+      groups.cones.add(sweepPlane);
+
+      beachLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x34d399 }));
+      groups.cones.add(beachLine);
+      updateCones();
+    }
+
+    function updateCones() {
+      document.getElementById('val-sweep').textContent = sweepPos.toFixed(2);
+      document.getElementById('rng-sweep').value = sweepPos.toFixed(2);
+      if (sweepPlane) {
+        sweepPlane.visible = document.getElementById('chk-plane').checked;
+        sweepPlane.position.z = -sweepPos;
+      }
+      coneMeshes.forEach(c => {
+        c.visible = c.userData.sy >= sweepPos - 0.02;
+      });
+      if (!beachLine) return;
+      const samples = 140;
+      const pts = [];
+      for (let i = 0; i <= samples; i++) {
+        const x = -1.25 + (2.5 * i) / samples;
+        let bestY = Infinity;
+        for (const [fx, fy] of normSites) {
+          if (fy <= sweepPos + 1e-4) continue;
+          const dy = fy - sweepPos;
+          const dx = x - fx;
+          const y = sweepPos + 0.5 * dy + (dx * dx) / (2.0 * dy);
+          if (y < bestY) bestY = y;
+        }
+        if (Number.isFinite(bestY) && bestY < 1.3) {
+          pts.push(new THREE.Vector3(x, 0.02, -bestY));
+        }
+      }
+      beachLine.geometry.dispose();
+      beachLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+    }
+
+    function loadDataset(raw) {
+      data = raw;
+      selectedSite = -1;
+      const map = normalizeData(raw);
+      buildPrisms(map);
+      buildParaboloid();
+      buildCones();
+    }
+
+    function setMode(next) {
+      mode = next;
+      groups.prisms.visible = next === 'prisms';
+      groups.paraboloid.visible = next === 'paraboloid';
+      groups.cones.visible = next === 'cones';
+      document.getElementById('ctrl-prisms').style.display = next === 'prisms' ? 'block' : 'none';
+      document.getElementById('ctrl-paraboloid').style.display = next === 'paraboloid' ? 'block' : 'none';
+      document.getElementById('ctrl-cones').style.display = next === 'cones' ? 'block' : 'none';
+      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+      document.getElementById(`tab-${next}`).classList.add('active');
+    }
+
+    document.getElementById('tab-prisms').onclick = () => setMode('prisms');
+    document.getElementById('tab-paraboloid').onclick = () => setMode('paraboloid');
+    document.getElementById('tab-cones').onclick = () => setMode('cones');
+    document.getElementById('btn-area').onclick = () => { heightMode = 'area'; loadDataset(data); };
+    document.getElementById('btn-dist').onclick = () => { heightMode = 'dist'; loadDataset(data); };
+    document.getElementById('rng-height').oninput = e => {
+      heightScale = parseFloat(e.target.value);
+      document.getElementById('val-height').textContent = `${heightScale.toFixed(2)}x`;
+      loadDataset(data);
+    };
+    document.getElementById('chk-dual').onchange = () => loadDataset(data);
+    document.getElementById('rng-lift').oninput = updateParaboloid;
+    document.getElementById('chk-bowl').onchange = updateParaboloid;
+    document.getElementById('rng-sweep').oninput = e => { sweepPos = parseFloat(e.target.value); playing = false; document.getElementById('btn-play').textContent = 'Play'; updateCones(); };
+    document.getElementById('chk-plane').onchange = updateCones;
+    document.getElementById('btn-play').onclick = () => { playing = !playing; document.getElementById('btn-play').textContent = playing ? 'Pause' : 'Play'; };
+    document.getElementById('btn-reset-sweep').onclick = () => { sweepPos = 1.1; updateCones(); };
+    document.getElementById('file-input').onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      file.text().then(txt => {
+        try {
+          const parsed = JSON.parse(txt);
+          if (parsed.sites && parsed.cells && parsed.delaunay) loadDataset(parsed);
+        } catch {
+          alert('Invalid JSON file. Expected output from render_main --json.');
+        }
+      });
+    };
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+    canvas.addEventListener('pointerdown', e => { downPos = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener('pointerup', e => {
+      if (mode !== 'prisms' || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(prismMeshes);
+      selectedSite = hits.length ? hits[0].object.userData.site : -1;
+      applySelection();
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    loadDataset(DEFAULT_DATA);
+    setMode('prisms');
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (mode === 'cones' && playing) {
+        sweepPos -= 0.0045;
+        if (sweepPos < -1.1) sweepPos = 1.15;
+        updateCones();
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
