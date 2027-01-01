@@ -1,11 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>delaunay-fortune — 3D viewer</title>
+  <script>
+    try {
+      if (localStorage.getItem('df-theme') === 'light') {
+        document.documentElement.setAttribute('data-theme', 'light');
+      }
+    } catch {}
+  </script>
   <style>
-    :root {
+    :root, :root[data-theme="light"] {
       --bg: #eef0ee;
       --surface: rgba(255, 255, 255, 0.88);
       --surface-raised: #f4f6f4;
