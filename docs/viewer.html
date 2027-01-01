@@ -563,9 +563,9 @@
         cone: 0x5fb3f6, sweep: 0xe8a838, fillLight: 0x5fb3f6,
       },
     };
-    let themeName = 'light';
+    let themeName = 'dark';
     try {
-      if (localStorage.getItem('df-theme') === 'dark') themeName = 'dark';
+      if (localStorage.getItem('df-theme') === 'light') themeName = 'light';
     } catch {}
     const T = () => THEMES[themeName];
 
@@ -1126,6 +1126,10 @@
       document.documentElement.setAttribute('data-theme', next);
       document.getElementById('icon-moon').style.display = next === 'light' ? 'block' : 'none';
       document.getElementById('icon-sun').style.display = next === 'dark' ? 'block' : 'none';
+      document.getElementById('btn-theme').setAttribute(
+        'aria-label',
+        next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+      );
       try { localStorage.setItem('df-theme', next); } catch {}
       scene.background.setHex(T().bg);
       fill.color.setHex(T().fillLight);
