@@ -3,54 +3,222 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>delaunay-fortune — Interactive 3D Viewer</title>
+  <title>delaunay-fortune — 3D viewer</title>
   <style>
     :root {
-      --bg: #0f172a;
-      --panel: rgba(15, 23, 42, 0.86);
-      --border: rgba(148, 163, 184, 0.25);
-      --text: #e2e8f0;
-      --muted: #94a3b8;
-      --accent: #38bdf8;
-      --accent-2: #f59e0b;
+      --bg: #0f1012;
+      --surface: rgba(22, 24, 28, 0.92);
+      --surface-raised: #1e2126;
+      --surface-hover: #262a30;
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --text: #eceef2;
+      --text-2: #9ba1ab;
+      --text-3: #6c727c;
+      --accent: #e0a458;
+      --accent-soft: rgba(224, 164, 88, 0.14);
+      --secondary: #6e9bc5;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
     #canvas { width: 100%; height: 100%; display: block; }
-    .hud {
-      position: fixed; top: 16px; left: 16px; width: 290px;
-      background: var(--panel); backdrop-filter: blur(12px);
-      border: 1px solid var(--border); border-radius: 12px;
-      padding: 14px 16px; z-index: 10; font-size: 13px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+
+    /* Draggable floating dock container */
+    .dock {
+      position: fixed; top: 20px; left: 20px; z-index: 20;
+      touch-action: none;
     }
-    .hud h1 { font-size: 15px; font-weight: 600; margin-bottom: 4px; letter-spacing: -0.01em; }
-    .hud .sub { color: var(--muted); font-size: 12px; margin-bottom: 12px; line-height: 1.4; }
-    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
-    .tabs button, .btn {
-      background: rgba(30, 41, 59, 0.9); color: var(--text);
-      border: 1px solid var(--border); border-radius: 8px;
-      padding: 7px 8px; font-size: 12px; font-weight: 500; cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+
+    /* Collapsed floating dot */
+    .dot-btn {
+      width: 40px; height: 40px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      display: flex; align-items: center; justify-content: center;
+      cursor: grab; color: var(--text);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+      transition: transform 0.22s var(--ease), opacity 0.2s var(--ease), border-color 0.18s ease;
     }
-    .tabs button.active { background: rgba(56, 189, 248, 0.2); border-color: var(--accent); color: #fff; }
-    .tabs button:hover, .btn:hover { border-color: var(--accent); }
-    .control { margin-bottom: 10px; }
-    .control label { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; margin-bottom: 4px; }
-    .control input[type="range"] { width: 100%; accent-color: var(--accent); }
-    .row { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .dot-btn:hover { border-color: var(--accent); transform: scale(1.06); }
+    .dot-btn:active { cursor: grabbing; transform: scale(0.96); }
+    .dot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .dot-core {
+      width: 10px; height: 10px; border-radius: 999px;
+      background: var(--accent);
+      transition: transform 0.22s var(--ease);
+    }
+    .dot-btn:hover .dot-core { transform: scale(1.18); }
+
+    /* Expanded instrument panel */
+    .panel {
+      position: absolute; top: 0; left: 0; width: 272px;
+      background: var(--surface); border: 1px solid var(--border);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border-radius: 14px; padding: 16px;
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.48);
+      transform-origin: top left;
+      transition: transform 0.28s var(--ease), opacity 0.22s var(--ease);
+    }
+    .dock.anchor-right .panel { left: auto; right: 0; transform-origin: top right; }
+    .dock.anchor-bottom .panel { top: auto; bottom: 0; transform-origin: bottom left; }
+    .dock.anchor-right.anchor-bottom .panel { transform-origin: bottom right; }
+
+    .dock.collapsed .panel {
+      opacity: 0; transform: scale(0.86); pointer-events: none;
+    }
+    .dock:not(.collapsed) .dot-btn {
+      opacity: 0; transform: scale(0.75); pointer-events: none;
+    }
+
+    .head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 12px; cursor: grab; user-select: none;
+    }
+    .head:active { cursor: grabbing; }
+    .title { display: flex; align-items: center; gap: 8px; }
+    .title-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }
+    .title h1 { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: transparent; border: 1px solid transparent;
+      color: var(--text-2); cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.14s var(--ease);
+    }
+    .icon-btn:hover { background: var(--surface-raised); color: var(--text); }
+    .icon-btn:active { transform: scale(0.92); }
+    .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    /* Mode segmented control */
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+      background: var(--bg); padding: 2px; border-radius: 10px;
+      border: 1px solid var(--border); margin-bottom: 16px;
+    }
+    .tabs button {
+      background: transparent; border: 1px solid transparent;
+      border-radius: 8px; padding: 6px 4px;
+      font-size: 12px; font-weight: 500; color: var(--text-2);
+      cursor: pointer;
+      transition: background 0.18s var(--ease), color 0.18s ease, transform 0.12s var(--ease);
+    }
+    .tabs button:hover { color: var(--text); }
+    .tabs button:active { transform: scale(0.96); }
+    .tabs button.active {
+      background: var(--surface-raised); color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+    .section { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
+    .control { margin-bottom: 12px; }
+    .control:last-child { margin-bottom: 0; }
+    .label-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; color: var(--text-2); margin-bottom: 6px;
+    }
+    .label-row label { color: var(--text-2); }
+    .num {
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: var(--text-3);
+    }
+
+    /* Custom quiet range slider */
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 18px; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 2px; background: var(--border-strong); border-radius: 999px;
+    }
+    input[type="range"]::-moz-range-track {
+      height: 2px; background: var(--border-strong); border-radius: 999px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 12px; height: 12px; margin-top: -5px; border-radius: 999px;
+      background: var(--text); border: 2px solid var(--bg);
+      transition: transform 0.14s var(--ease), background 0.14s ease;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 12px; height: 12px; border-radius: 999px;
+      background: var(--text); border: 2px solid var(--bg);
+      transition: transform 0.14s var(--ease), background 0.14s ease;
+    }
+    input[type="range"]:hover::-webkit-slider-thumb,
+    input[type="range"]:active::-webkit-slider-thumb { background: var(--accent); transform: scale(1.2); }
+    input[type="range"]:hover::-moz-range-thumb,
+    input[type="range"]:active::-moz-range-thumb { background: var(--accent); transform: scale(1.2); }
+    input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+    .row { display: flex; gap: 6px; align-items: center; }
     .row > * { flex: 1; }
-    .check { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; margin: 6px 0; cursor: pointer; }
-    .check input { accent-color: var(--accent); }
-    .info { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted); line-height: 1.45; }
-    .info strong { color: var(--text); }
-    .file-label { display: block; text-align: center; margin-top: 8px; position: relative; cursor: pointer; }
-    .file-label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    .btn, .select {
+      height: 32px; border-radius: 8px; padding: 0 10px;
+      background: var(--surface-raised); color: var(--text);
+      border: 1px solid var(--border); font-size: 12px; font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease);
+    }
+    .btn:hover, .select:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:active { transform: scale(0.97); }
+    .btn:focus-visible, .select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn.primary {
+      background: var(--text); color: var(--bg); border-color: transparent;
+    }
+    .btn.primary:hover { background: #ffffff; }
+    .btn.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--text);
+    }
+    .select { padding-right: 6px; }
+
+    .check {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--text-2); margin-top: 8px; cursor: pointer;
+    }
+    .check input { accent-color: var(--accent); cursor: pointer; }
+
+    .note {
+      margin-top: 10px; font-size: 11.5px; line-height: 1.45; color: var(--text-3);
+    }
+    .note strong { color: var(--text); font-weight: 500; }
+
+    .file-label {
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 8px; position: relative;
+      height: 30px; font-size: 11.5px; color: var(--text-2);
+      background: transparent; border: 1px solid var(--border);
+      border-radius: 8px; cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease);
+    }
+    .file-label:hover { border-color: var(--border-strong); color: var(--text); }
+    .file-label:active { transform: scale(0.98); }
+    .file-label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
     input[type="file"] {
       position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
       overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
     }
-    .legend { position: fixed; bottom: 14px; right: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: var(--muted); }
+
+    .mode-pane { animation: paneIn 0.22s var(--ease); }
+    @keyframes paneIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .hint {
+      position: fixed; bottom: 16px; right: 20px;
+      font-size: 11px; color: var(--text-3); pointer-events: none;
+      letter-spacing: 0.01em;
+    }
   </style>
   <script type="importmap">
     {
@@ -64,58 +232,102 @@
 <body>
   <canvas id="canvas"></canvas>
 
-  <div class="hud">
-    <h1>delaunay-fortune · 3D</h1>
-    <p class="sub">Interactive Voronoi prisms, paraboloid lifting, and Fortune's 3D cone sweep.</p>
+  <div class="dock" id="dock">
+    <button class="dot-btn" id="dot-toggle" type="button" aria-label="Open controls" title="Open controls (drag to move)">
+      <span class="dot-core"></span>
+    </button>
 
-    <div class="tabs">
-      <button id="tab-prisms" class="active">Prisms</button>
-      <button id="tab-paraboloid">Paraboloid</button>
-      <button id="tab-cones">Cones</button>
+    <div class="panel" id="panel" role="region" aria-label="Viewer controls">
+      <div class="head" id="drag-head" title="Drag to move">
+        <div class="title">
+          <span class="title-dot"></span>
+          <h1>delaunay-fortune</h1>
+        </div>
+        <button class="icon-btn" id="btn-collapse" type="button" aria-label="Collapse controls" title="Collapse to dot">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <line x1="3.5" y1="8" x2="12.5" y2="8" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="3D mode">
+        <button id="tab-prisms" role="tab" aria-selected="true" class="active">Prisms</button>
+        <button id="tab-paraboloid" role="tab" aria-selected="false">Paraboloid</button>
+        <button id="tab-cones" role="tab" aria-selected="false">Cones</button>
+      </div>
+
+      <!-- Mode-specific controls -->
+      <div id="ctrl-prisms" class="mode-pane">
+        <div class="row control">
+          <button id="btn-area" type="button" class="btn active">Area</button>
+          <button id="btn-dist" type="button" class="btn">Distance</button>
+        </div>
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-height">Height</label>
+            <span class="num" id="val-height">1.00x</span>
+          </div>
+          <input id="rng-height" type="range" min="0.15" max="2.5" step="0.05" value="1.0" />
+        </div>
+        <label class="check"><input id="chk-dual" type="checkbox" checked />Show Delaunay edges</label>
+        <p class="note" id="prism-info">Click a cell to inspect its Delaunay neighbors.</p>
+      </div>
+
+      <div id="ctrl-paraboloid" class="mode-pane" style="display:none">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-lift">Lift</label>
+            <span class="num" id="val-lift">1.00</span>
+          </div>
+          <input id="rng-lift" type="range" min="0" max="1" step="0.01" value="1.0" />
+        </div>
+        <label class="check"><input id="chk-bowl" type="checkbox" checked />Show bowl wireframe</label>
+        <p class="note">Points lifted to (x, y, x² + y²) turn empty circumcircles into lower-hull faces.</p>
+      </div>
+
+      <div id="ctrl-cones" class="mode-pane" style="display:none">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-sweep">Sweep</label>
+            <span class="num" id="val-sweep">0.20</span>
+          </div>
+          <input id="rng-sweep" type="range" min="-1.1" max="1.15" step="0.01" value="0.20" />
+        </div>
+        <div class="row control">
+          <button id="btn-play" type="button" class="btn">Pause</button>
+          <button id="btn-reset-sweep" type="button" class="btn">Reset</button>
+        </div>
+        <label class="check"><input id="chk-plane" type="checkbox" checked />Show sweep plane</label>
+        <p class="note">A 45° plane slices unit-slope site cones to trace the live parabolic beach line.</p>
+      </div>
+
+      <!-- Generator controls -->
+      <div class="section">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-count">Sites</label>
+            <span class="num" id="val-count">42</span>
+          </div>
+          <input id="rng-count" type="range" min="12" max="100" step="1" value="42" />
+        </div>
+        <div class="row">
+          <select id="sel-pattern" class="select" aria-label="Site pattern">
+            <option value="uniform">Uniform</option>
+            <option value="clustered">Clustered</option>
+            <option value="ring">Ring</option>
+            <option value="grid">Grid</option>
+          </select>
+          <button id="btn-generate" type="button" class="btn primary">Generate new</button>
+        </div>
+        <label class="file-label">
+          Load JSON from render_main
+          <input id="file-input" type="file" accept=".json,application/json" />
+        </label>
+      </div>
     </div>
-
-    <div id="ctrl-prisms">
-      <div class="row">
-        <button id="btn-area" class="btn">Height: Area</button>
-        <button id="btn-dist" class="btn">Height: Dist</button>
-      </div>
-      <div class="control">
-        <label for="rng-height"><span>Height scale</span><span id="val-height">1.0x</span></label>
-        <input id="rng-height" type="range" min="0.15" max="2.5" step="0.05" value="1.0" />
-      </div>
-      <label class="check"><input id="chk-dual" type="checkbox" checked />Show Delaunay overlay</label>
-      <div class="info" id="prism-info">Click any Voronoi prism to highlight it and its Delaunay neighbors.</div>
-    </div>
-
-    <div id="ctrl-paraboloid" style="display:none">
-      <div class="control">
-        <label for="rng-lift"><span>Lift factor (x² + z²)</span><span id="val-lift">1.00</span></label>
-        <input id="rng-lift" type="range" min="0" max="1" step="0.01" value="1.0" />
-      </div>
-      <label class="check"><input id="chk-bowl" type="checkbox" checked />Show paraboloid bowl</label>
-      <div class="info">Lifting every site (x, y) to (x, y, x² + y²) turns empty circumcircles into lower-hull faces of the 3D bowl.</div>
-    </div>
-
-    <div id="ctrl-cones" style="display:none">
-      <div class="control">
-        <label for="rng-sweep"><span>Sweep position</span><span id="val-sweep">0.20</span></label>
-        <input id="rng-sweep" type="range" min="-1.1" max="1.15" step="0.01" value="0.20" />
-      </div>
-      <div class="row">
-        <button id="btn-play" class="btn">Pause</button>
-        <button id="btn-reset-sweep" class="btn">Reset</button>
-      </div>
-      <label class="check"><input id="chk-plane" type="checkbox" checked />Show sweep plane</label>
-      <div class="info">Each site projects a 3D cone. As the sweep plane glides across, the visible cone seams trace the parabolic beach line and Voronoi edges.</div>
-    </div>
-
-    <label class="btn file-label">
-      Load JSON (<code>render_main --json</code>)
-      <input id="file-input" type="file" accept=".json,application/json" />
-    </label>
   </div>
 
-  <div class="legend">Drag: orbit · Scroll: zoom · Right-drag: pan</div>
+  <div class="hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
 
   <script type="module">
     import * as THREE from 'three';
@@ -171,30 +383,123 @@
       "delaunay": [[1, 30, 36], [30, 1, 17], [25, 1, 24], [24, 1, 27], [1, 25, 0], [17, 1, 0], [30, 17, 0], [0, 25, 3], [24, 27, 3], [25, 24, 3], [40, 36, 7], [7, 36, 37], [30, 0, 37], [36, 30, 37], [3, 27, 21], [0, 3, 41], [37, 0, 41], [21, 27, 29], [3, 21, 11], [41, 3, 11], [7, 37, 39], [37, 41, 39], [11, 21, 34], [21, 29, 34], [36, 40, 2], [40, 7, 2], [11, 34, 9], [41, 11, 9], [9, 34, 12], [34, 29, 12], [2, 7, 33], [7, 39, 33], [9, 12, 35], [41, 9, 35], [2, 33, 32], [41, 35, 18], [32, 33, 20], [33, 39, 20], [12, 29, 38], [18, 35, 38], [35, 12, 38], [18, 38, 4], [20, 39, 28], [18, 4, 26], [28, 39, 26], [39, 41, 26], [41, 18, 26], [28, 26, 31], [4, 38, 6], [26, 4, 6], [6, 38, 5], [38, 29, 5], [26, 6, 10], [6, 5, 14], [10, 6, 14], [26, 10, 23], [28, 31, 23], [31, 26, 23], [10, 14, 13], [23, 10, 13], [28, 23, 22], [20, 28, 15], [28, 22, 15], [2, 32, 16], [20, 15, 16], [32, 20, 16], [2, 16, 8], [16, 15, 8], [8, 15, 19], [13, 14, 19], [14, 5, 19], [15, 22, 19], [22, 23, 19], [23, 13, 19]]
     };
 
+    // --- Lightweight browser-side generator (Bowyer-Watson + half-plane Voronoi cells) ---
+    function generateSites(count, pattern) {
+      const pts = [];
+      const rand = (a, b) => a + Math.random() * (b - a);
+      if (pattern === 'clustered') {
+        const centers = [[-22, -20], [24, -18], [-18, 22], [20, 20]];
+        for (let i = 0; i < count; i++) {
+          const [cx, cy] = centers[i % centers.length];
+          pts.push([cx + rand(-11, 11), cy + rand(-11, 11)]);
+        }
+      } else if (pattern === 'ring') {
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + rand(-0.08, 0.08);
+          const r = (i % 3 === 0 ? 18 : 34) + rand(-3, 3);
+          pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+        }
+      } else if (pattern === 'grid') {
+        const side = Math.ceil(Math.sqrt(count));
+        const step = 72 / Math.max(side - 1, 1);
+        for (let y = 0; y < side && pts.length < count; y++) {
+          for (let x = 0; x < side && pts.length < count; x++) {
+            pts.push([-36 + x * step + rand(-step * 0.22, step * 0.22),
+                      -36 + y * step + rand(-step * 0.22, step * 0.22)]);
+          }
+        }
+      } else {
+        for (let i = 0; i < count; i++) pts.push([rand(-38, 38), rand(-38, 38)]);
+      }
+      return pts;
+    }
+
+    function circumcircle(a, b, c) {
+      const ax = a[0], ay = a[1], bx = b[0], by = b[1], cx = c[0], cy = c[1];
+      const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+      if (Math.abs(d) < 1e-12) return null;
+      const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+      const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+      const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+      return { x: ux, y: uy, r2: (ax - ux) ** 2 + (ay - uy) ** 2 };
+    }
+
+    function buildDiagramJS(sites) {
+      const n = sites.length;
+      const superPts = [[-500, -500], [500, -500], [0, 500]];
+      const all = sites.concat(superPts);
+      let tris = [[n, n + 1, n + 2]];
+
+      for (let i = 0; i < n; i++) {
+        const p = all[i];
+        const bad = [];
+        for (const t of tris) {
+          const cc = circumcircle(all[t[0]], all[t[1]], all[t[2]]);
+          if (!cc) continue;
+          if ((p[0] - cc.x) ** 2 + (p[1] - cc.y) ** 2 <= cc.r2) bad.push(t);
+        }
+        const edgeCount = new Map();
+        const addEdge = (u, v) => {
+          const k = u < v ? `${u}:${v}` : `${v}:${u}`;
+          edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+        };
+        for (const t of bad) {
+          addEdge(t[0], t[1]); addEdge(t[1], t[2]); addEdge(t[2], t[0]);
+        }
+        const badSet = new Set(bad);
+        tris = tris.filter(t => !badSet.has(t));
+        for (const [k, cnt] of edgeCount.entries()) {
+          if (cnt !== 1) continue;
+          const [u, v] = k.split(':').map(Number);
+          tris.push([u, v, i]);
+        }
+      }
+      tris = tris.filter(t => t[0] < n && t[1] < n && t[2] < n);
+
+      // Compute exact bounded Voronoi cell polygons by half-plane clipping against neighbors.
+      const bound = 140;
+      const cells = sites.map((s, i) => {
+        let poly = [[-bound, -bound], [bound, -bound], [bound, bound], [-bound, bound]];
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const q = sites[j];
+          const nx = q[0] - s[0], ny = q[1] - s[1];
+          const mx = (s[0] + q[0]) * 0.5, my = (s[1] + q[1]) * 0.5;
+          const c = nx * mx + ny * my;
+          poly = clipPolyHalfPlane(poly, nx, ny, c);
+          if (poly.length < 3) break;
+        }
+        return { site: i, poly };
+      });
+
+      return { box: { xmin: -bound, ymin: -bound, xmax: bound, ymax: bound }, sites, cells, delaunay: tris };
+    }
+
+    // --- Three.js scene setup ---
     const canvas = document.getElementById('canvas');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0f172a);
+    scene.background = new THREE.Color(0x0f1012);
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.05, 100);
-    camera.position.set(2.4, 2.3, 2.8);
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(2.35, 2.25, 2.75);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.07;
 
-    scene.add(new THREE.AmbientLight(0xcbd5e1, 0.65));
+    scene.add(new THREE.AmbientLight(0xd4d8de, 0.62));
     const key = new THREE.DirectionalLight(0xffffff, 1.15);
     key.position.set(4, 7, 3);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0x38bdf8, 0.45);
+    const fill = new THREE.DirectionalLight(0x6e9bc5, 0.42);
     fill.position.set(-4, 2, -3);
     scene.add(fill);
 
-    const grid = new THREE.GridHelper(3.2, 16, 0x334155, 0x1e293b);
+    const grid = new THREE.GridHelper(3.0, 12, 0x2a2e35, 0x1a1d22);
     grid.position.y = -0.002;
     scene.add(grid);
 
@@ -215,6 +520,7 @@
     let mode = 'prisms';
     let playing = true;
     let sweepPos = 0.2;
+    let popProgress = 1.0;
     let paraMesh = null, paraEdges = null, paraPts = null, bowlMesh = null;
     let sweepPlane = null, beachLine = null, coneMeshes = [];
 
@@ -284,21 +590,21 @@
       return map;
     }
 
+    // Quiet slate-to-steel palette for the geometry itself.
     function colorForIndex(i, total) {
-      const hue = 0.52 + (i / Math.max(total, 1)) * 0.16;
-      return new THREE.Color().setHSL(hue, 0.72, 0.48);
+      const t = i / Math.max(total - 1, 1);
+      return new THREE.Color().setHSL(0.58 - t * 0.04, 0.24, 0.30 + t * 0.16);
     }
 
     function buildPrisms(map) {
       clearGroup(groups.prisms);
       prismMeshes = [];
-      const clipBound = 1.25;
+      const clipBound = 1.22;
       const rawHeights = data.cells.map(cell => {
         const poly = clipPolyBox(cell.poly.map(map), clipBound);
         const area = polyArea(poly);
         const [sx, sy] = normSites[cell.site];
-        const dist = Math.hypot(sx, sy);
-        return heightMode === 'area' ? area : dist;
+        return heightMode === 'area' ? area : Math.hypot(sx, sy);
       });
       const maxH = Math.max(...rawHeights, 1e-4);
 
@@ -310,31 +616,41 @@
         shape.closePath();
 
         const h = (0.08 + 0.85 * (rawHeights[idx] / maxH)) * heightScale;
-        const geom = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: true, bevelThickness: 0.012, bevelSize: 0.008, bevelSegments: 1 });
+        const geom = new THREE.ExtrudeGeometry(shape, {
+          depth: h, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.006, bevelSegments: 1
+        });
         geom.rotateX(-Math.PI / 2);
 
         const baseColor = colorForIndex(cell.site, data.sites.length);
-        const mat = new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.38, metalness: 0.15, transparent: true, opacity: 0.92 });
+        const mat = new THREE.MeshStandardMaterial({
+          color: baseColor, roughness: 0.52, metalness: 0.08, transparent: true, opacity: 0.94
+        });
         const mesh = new THREE.Mesh(geom, mat);
         mesh.userData = { site: cell.site, baseColor, height: h };
         groups.prisms.add(mesh);
         prismMeshes.push(mesh);
 
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geom), new THREE.LineBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.55 }));
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geom),
+          new THREE.LineBasicMaterial({ color: 0x0f1012, transparent: true, opacity: 0.65 })
+        );
         groups.prisms.add(edges);
 
         const [sx, sy] = normSites[cell.site];
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
-        dot.position.set(sx, h + 0.02, -sy);
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.018, 12, 12),
+          new THREE.MeshBasicMaterial({ color: 0xeceef2 })
+        );
+        dot.position.set(sx, h + 0.018, -sy);
         groups.prisms.add(dot);
       });
 
       if (data.cells.length === 0) {
-        const dotGeom = new THREE.SphereGeometry(0.03, 12, 12);
-        const dotMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+        const dotGeom = new THREE.SphereGeometry(0.028, 12, 12);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0xeceef2 });
         for (const [sx, sy] of normSites) {
           const dot = new THREE.Mesh(dotGeom, dotMat);
-          dot.position.set(sx, 0.03, -sy);
+          dot.position.set(sx, 0.028, -sy);
           groups.prisms.add(dot);
         }
       }
@@ -342,15 +658,16 @@
       if (document.getElementById('chk-dual').checked) {
         const pos = [];
         for (const [a, b, c] of data.delaunay) {
-          const pairs = [[a, b], [b, c], [c, a]];
-          for (const [u, v] of pairs) {
+          for (const [u, v] of [[a, b], [b, c], [c, a]]) {
             const p = normSites[u], q = normSites[v];
-            pos.push(p[0], 0.015, -p[1], q[0], 0.015, -q[1]);
+            pos.push(p[0], 0.012, -p[1], q[0], 0.012, -q[1]);
           }
         }
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-        groups.prisms.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45 })));
+        groups.prisms.add(new THREE.LineSegments(
+          g, new THREE.LineBasicMaterial({ color: 0x6e9bc5, transparent: true, opacity: 0.45 })
+        ));
       }
       applySelection();
     }
@@ -363,46 +680,43 @@
           m.material.color.copy(m.userData.baseColor);
           m.material.emissive.setHex(0x000000);
         } else if (s === selectedSite) {
-          m.material.color.setHex(0xf59e0b);
-          m.material.emissive.setHex(0x451a03);
+          m.material.color.setHex(0xe0a458);
+          m.material.emissive.setHex(0x3a260a);
         } else if (neighbors[selectedSite].has(s)) {
-          m.material.color.setHex(0x38bdf8);
-          m.material.emissive.setHex(0x0c4a6e);
+          m.material.color.setHex(0x6e9bc5);
+          m.material.emissive.setHex(0x162433);
         } else {
-          m.material.color.copy(m.userData.baseColor).multiplyScalar(0.4);
+          m.material.color.copy(m.userData.baseColor).multiplyScalar(0.45);
           m.material.emissive.setHex(0x000000);
         }
       }
-      if (selectedSite === -1) {
-        info.innerHTML = 'Click any Voronoi prism to highlight it and its Delaunay neighbors.';
-      } else {
-        info.innerHTML = `Selected <strong>site #${selectedSite}</strong> · <strong>${neighbors[selectedSite].size}</strong> Delaunay neighbors (cyan).`;
-      }
+      info.innerHTML = selectedSite === -1
+        ? 'Click a cell to inspect its Delaunay neighbors.'
+        : `Site <strong>#${selectedSite}</strong> · <strong>${neighbors[selectedSite].size}</strong> neighbors highlighted.`;
     }
 
     function buildParaboloid() {
       clearGroup(groups.paraboloid);
       const triCount = data.delaunay.length;
-      const positions = new Float32Array(triCount * 9);
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-      const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.35, metalness: 0.2, side: THREE.DoubleSide, transparent: true, opacity: 0.72 });
-      paraMesh = new THREE.Mesh(g, mat);
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 9), 3));
+      paraMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+        color: 0x6e9bc5, roughness: 0.42, metalness: 0.12,
+        side: THREE.DoubleSide, transparent: true, opacity: 0.68
+      }));
       groups.paraboloid.add(paraMesh);
 
-      const ePos = new Float32Array(triCount * 18);
       const eg = new THREE.BufferGeometry();
-      eg.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
-      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xe0f2fe }));
+      eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 18), 3));
+      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xd9e6f2 }));
       groups.paraboloid.add(paraEdges);
 
-      const pPos = new Float32Array(normSites.length * 3);
       const pg = new THREE.BufferGeometry();
-      pg.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
-      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xf59e0b, size: 0.065 }));
+      pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(normSites.length * 3), 3));
+      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xe0a458, size: 0.06 }));
       groups.paraboloid.add(paraPts);
 
-      const bowlGeom = new THREE.PlaneGeometry(2.6, 2.6, 28, 28);
+      const bowlGeom = new THREE.PlaneGeometry(2.6, 2.6, 26, 26);
       bowlGeom.rotateX(-Math.PI / 2);
       const bp = bowlGeom.attributes.position;
       for (let i = 0; i < bp.count; i++) {
@@ -410,9 +724,10 @@
         bp.setY(i, 0.45 * (x * x + z * z));
       }
       bowlGeom.computeVertexNormals();
-      bowlMesh = new THREE.Mesh(bowlGeom, new THREE.MeshBasicMaterial({ color: 0x475569, wireframe: true, transparent: true, opacity: 0.3 }));
+      bowlMesh = new THREE.Mesh(bowlGeom, new THREE.MeshBasicMaterial({
+        color: 0x3b4048, wireframe: true, transparent: true, opacity: 0.28
+      }));
       groups.paraboloid.add(bowlMesh);
-
       updateParaboloid();
     }
 
@@ -431,8 +746,7 @@
           const o = idx * 9 + k * 3;
           pos[o] = x; pos[o + 1] = liftY(x, y); pos[o + 2] = -y;
         });
-        const pairs = [[0, 1], [1, 2], [2, 0]];
-        pairs.forEach(([u, v], k) => {
+        [[0, 1], [1, 2], [2, 0]].forEach(([u, v], k) => {
           const o = idx * 18 + k * 6;
           epos[o] = pts[u][0]; epos[o + 1] = liftY(pts[u][0], pts[u][1]); epos[o + 2] = -pts[u][1];
           epos[o + 3] = pts[v][0]; epos[o + 4] = liftY(pts[v][0], pts[v][1]); epos[o + 5] = -pts[v][1];
@@ -458,14 +772,20 @@
       coneGeom.translate(0, h * 0.5, 0);
 
       normSites.forEach(([x, y], i) => {
-        const mat = new THREE.MeshStandardMaterial({ color: colorForIndex(i, normSites.length), transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false });
+        const mat = new THREE.MeshStandardMaterial({
+          color: colorForIndex(i, normSites.length), transparent: true,
+          opacity: 0.28, side: THREE.DoubleSide, depthWrite: false
+        });
         const cone = new THREE.Mesh(coneGeom, mat);
         cone.position.set(x, 0, -y);
         cone.userData = { sy: y };
         groups.cones.add(cone);
         coneMeshes.push(cone);
 
-        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.024, 12, 12), new THREE.MeshBasicMaterial({ color: 0xf8fafc }));
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.022, 12, 12),
+          new THREE.MeshBasicMaterial({ color: 0xeceef2 })
+        );
         dot.position.set(x, 0.02, -y);
         groups.cones.add(dot);
       });
@@ -473,11 +793,17 @@
       const spGeom = new THREE.PlaneGeometry(2.8, 2.2);
       // Tilt 45 degrees so worldY = -worldZ - sweepPos matches the unit-slope cones.
       spGeom.rotateX(-Math.PI / 4);
-      sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+      sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({
+        color: 0xe0a458, transparent: true, opacity: 0.14,
+        side: THREE.DoubleSide, depthWrite: false
+      }));
       sweepPlane.position.y = 0.0;
       groups.cones.add(sweepPlane);
 
-      beachLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x34d399 }));
+      beachLine = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: 0xe0a458 })
+      );
       groups.cones.add(beachLine);
       updateCones();
     }
@@ -489,9 +815,7 @@
         sweepPlane.visible = document.getElementById('chk-plane').checked;
         sweepPlane.position.z = -sweepPos;
       }
-      coneMeshes.forEach(c => {
-        c.visible = c.userData.sy >= sweepPos - 0.02;
-      });
+      coneMeshes.forEach(c => { c.visible = c.userData.sy >= sweepPos - 0.02; });
       if (!beachLine) return;
       const samples = 140;
       const pts = [];
@@ -505,21 +829,20 @@
           const y = sweepPos + 0.5 * dy + (dx * dx) / (2.0 * dy);
           if (y < bestY) bestY = y;
         }
-        if (Number.isFinite(bestY) && bestY < 1.3) {
-          pts.push(new THREE.Vector3(x, 0.02, -bestY));
-        }
+        if (Number.isFinite(bestY) && bestY < 1.3) pts.push(new THREE.Vector3(x, 0.02, -bestY));
       }
       beachLine.geometry.dispose();
       beachLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
     }
 
-    function loadDataset(raw) {
+    function loadDataset(raw, animate = false) {
       data = raw;
       selectedSite = -1;
       const map = normalizeData(raw);
       buildPrisms(map);
       buildParaboloid();
       buildCones();
+      if (animate) popProgress = 0.0;
     }
 
     function setMode(next) {
@@ -527,18 +850,98 @@
       groups.prisms.visible = next === 'prisms';
       groups.paraboloid.visible = next === 'paraboloid';
       groups.cones.visible = next === 'cones';
-      document.getElementById('ctrl-prisms').style.display = next === 'prisms' ? 'block' : 'none';
-      document.getElementById('ctrl-paraboloid').style.display = next === 'paraboloid' ? 'block' : 'none';
-      document.getElementById('ctrl-cones').style.display = next === 'cones' ? 'block' : 'none';
-      document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
-      document.getElementById(`tab-${next}`).classList.add('active');
+      ['prisms', 'paraboloid', 'cones'].forEach(k => {
+        const el = document.getElementById(`ctrl-${k}`);
+        el.style.display = k === next ? 'block' : 'none';
+        const tab = document.getElementById(`tab-${k}`);
+        tab.classList.toggle('active', k === next);
+        tab.setAttribute('aria-selected', k === next ? 'true' : 'false');
+      });
     }
 
+    function isFinitePoint(p) {
+      return Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+    }
+    function isValidDataset(d) {
+      if (!d || !Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) return false;
+      if (d.sites.length === 0 || !d.sites.every(isFinitePoint)) return false;
+      const n = d.sites.length;
+      const ok = i => Number.isInteger(i) && i >= 0 && i < n;
+      for (const c of d.cells) {
+        if (!c || !ok(c.site) || !Array.isArray(c.poly) || !c.poly.every(isFinitePoint)) return false;
+      }
+      for (const t of d.delaunay) {
+        if (!Array.isArray(t) || t.length !== 3 || !t.every(ok)) return false;
+      }
+      return true;
+    }
+
+    // --- Collapsible, draggable floating dock ---
+    const dock = document.getElementById('dock');
+    const dotBtn = document.getElementById('dot-toggle');
+    const dragHead = document.getElementById('drag-head');
+    let dockX = 20, dockY = 20;
+
+    function clampDock() {
+      dockX = Math.max(12, Math.min(window.innerWidth - 52, dockX));
+      dockY = Math.max(12, Math.min(window.innerHeight - 52, dockY));
+      dock.style.left = `${dockX}px`;
+      dock.style.top = `${dockY}px`;
+      dock.classList.toggle('anchor-right', dockX > window.innerWidth - 300);
+      dock.classList.toggle('anchor-bottom', dockY > window.innerHeight - 440);
+    }
+    clampDock();
+
+    function makeDraggable(handle, isClickToggle) {
+      let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      handle.addEventListener('pointerdown', e => {
+        if (e.target.closest('button') && handle !== dotBtn) return;
+        dragging = true; moved = false;
+        sx = e.clientX; sy = e.clientY; ox = dockX; oy = dockY;
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.hypot(dx, dy) > 4) moved = true;
+        if (moved) { dockX = ox + dx; dockY = oy + dy; clampDock(); }
+      });
+      const finish = e => {
+        if (!dragging) return;
+        dragging = false;
+        try { handle.releasePointerCapture(e.pointerId); } catch {}
+        if (isClickToggle && !moved) dock.classList.remove('collapsed');
+      };
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+    }
+    makeDraggable(dotBtn, true);
+    makeDraggable(dragHead, false);
+    dotBtn.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dock.classList.remove('collapsed'); }
+    });
+    document.getElementById('btn-collapse').onclick = () => {
+      clampDock();
+      dock.classList.add('collapsed');
+    };
+
+    // --- Wire controls ---
     document.getElementById('tab-prisms').onclick = () => setMode('prisms');
     document.getElementById('tab-paraboloid').onclick = () => setMode('paraboloid');
     document.getElementById('tab-cones').onclick = () => setMode('cones');
-    document.getElementById('btn-area').onclick = () => { heightMode = 'area'; loadDataset(data); };
-    document.getElementById('btn-dist').onclick = () => { heightMode = 'dist'; loadDataset(data); };
+
+    document.getElementById('btn-area').onclick = () => {
+      heightMode = 'area';
+      document.getElementById('btn-area').classList.add('active');
+      document.getElementById('btn-dist').classList.remove('active');
+      loadDataset(data);
+    };
+    document.getElementById('btn-dist').onclick = () => {
+      heightMode = 'dist';
+      document.getElementById('btn-dist').classList.add('active');
+      document.getElementById('btn-area').classList.remove('active');
+      loadDataset(data);
+    };
     document.getElementById('rng-height').oninput = e => {
       heightScale = parseFloat(e.target.value);
       document.getElementById('val-height').textContent = `${heightScale.toFixed(2)}x`;
@@ -547,31 +950,27 @@
     document.getElementById('chk-dual').onchange = () => loadDataset(data);
     document.getElementById('rng-lift').oninput = updateParaboloid;
     document.getElementById('chk-bowl').onchange = updateParaboloid;
-    document.getElementById('rng-sweep').oninput = e => { sweepPos = parseFloat(e.target.value); playing = false; document.getElementById('btn-play').textContent = 'Play'; updateCones(); };
+    document.getElementById('rng-sweep').oninput = e => {
+      sweepPos = parseFloat(e.target.value);
+      playing = false;
+      document.getElementById('btn-play').textContent = 'Play';
+      updateCones();
+    };
     document.getElementById('chk-plane').onchange = updateCones;
-    document.getElementById('btn-play').onclick = () => { playing = !playing; document.getElementById('btn-play').textContent = playing ? 'Pause' : 'Play'; };
+    document.getElementById('btn-play').onclick = () => {
+      playing = !playing;
+      document.getElementById('btn-play').textContent = playing ? 'Pause' : 'Play';
+    };
     document.getElementById('btn-reset-sweep').onclick = () => { sweepPos = 1.1; updateCones(); };
-    function isFinitePoint(p) {
-      return Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
-    }
 
-    function isValidDataset(d) {
-      if (!d || !Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) {
-        return false;
-      }
-      if (d.sites.length === 0 || !d.sites.every(isFinitePoint)) return false;
-      const n = d.sites.length;
-      const inRange = i => Number.isInteger(i) && i >= 0 && i < n;
-      for (const cell of d.cells) {
-        if (!cell || !inRange(cell.site) || !Array.isArray(cell.poly) || !cell.poly.every(isFinitePoint)) {
-          return false;
-        }
-      }
-      for (const tri of d.delaunay) {
-        if (!Array.isArray(tri) || tri.length !== 3 || !tri.every(inRange)) return false;
-      }
-      return true;
-    }
+    const rngCount = document.getElementById('rng-count');
+    rngCount.oninput = () => { document.getElementById('val-count').textContent = rngCount.value; };
+    document.getElementById('btn-generate').onclick = () => {
+      const count = parseInt(rngCount.value, 10);
+      const pattern = document.getElementById('sel-pattern').value;
+      const fresh = buildDiagramJS(generateSites(count, pattern));
+      loadDataset(fresh, true);
+    };
 
     document.getElementById('file-input').onchange = e => {
       const file = e.target.files[0];
@@ -583,7 +982,7 @@
             alert('Invalid dataset shape, non-finite coordinates, or out-of-range indices.');
             return;
           }
-          loadDataset(parsed);
+          loadDataset(parsed, true);
         } catch {
           alert('Invalid JSON file. Expected output from render_main --json.');
         }
@@ -608,13 +1007,20 @@
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(window.innerWidth, window.innerHeight);
+      clampDock();
     });
 
-    loadDataset(DEFAULT_DATA);
+    loadDataset(DEFAULT_DATA, true);
     setMode('prisms');
 
     function animate() {
       requestAnimationFrame(animate);
+      if (popProgress < 1.0) {
+        popProgress = Math.min(1.0, popProgress + 0.045);
+        const eased = 1 - Math.pow(1 - popProgress, 3);
+        const sy = 0.2 + 0.8 * eased;
+        groups.prisms.scale.set(1, sy, 1);
+      }
       if (mode === 'cones' && playing) {
         sweepPos -= 0.0045;
         if (sweepPos < -1.1) sweepPos = 1.15;
