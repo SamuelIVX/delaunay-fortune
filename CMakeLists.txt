@@ -44,6 +44,17 @@ target_link_libraries(fortune PUBLIC geo dcel)
 target_include_directories(fortune PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_options(fortune PUBLIC ${DF_STRICT_FLAGS})
 
+add_library(viz
+    src/viz/svg_writer.cpp
+    src/viz/render.cpp
+)
+target_link_libraries(viz PUBLIC geo oracle dcel fortune)
+target_include_directories(viz PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_options(viz PUBLIC ${DF_STRICT_FLAGS})
+
+add_executable(render_main tools/render_main.cpp)
+target_link_libraries(render_main PRIVATE viz fortune oracle)
+
 # Tests (test/exact/exact_reference.hpp is NEVER linked into `geo`).
 enable_testing()
 
@@ -82,6 +93,10 @@ add_executable(clip_test test/clip_test.cpp)
 target_link_libraries(clip_test PRIVATE fortune dcel oracle)
 target_include_directories(clip_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
 add_test(NAME clip_test COMMAND clip_test)
+
+add_executable(viz_test test/viz_test.cpp)
+target_link_libraries(viz_test PRIVATE viz fortune dcel oracle)
+add_test(NAME viz_test COMMAND viz_test)
 
 add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
 target_link_libraries(predicate_fuzz PRIVATE geo)
