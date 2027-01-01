@@ -23,6 +23,14 @@ bool same_point(const geo::Point2& a, const geo::Point2& b, double tol) {
     return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol;
 }
 
+// Per-axis relative equality for canonicalizing boundary intersections without collapsing
+// distinct vertices on high-aspect-ratio boxes (e.g., {0.45, 5e12} vs {1.55, 5e12}).
+bool same_boundary_point(const geo::Point2& a, const geo::Point2& b) {
+    const double tx = 1e-12 * std::max(std::fabs(a.x), std::fabs(b.x));
+    const double ty = 1e-12 * std::max(std::fabs(a.y), std::fabs(b.y));
+    return std::fabs(a.x - b.x) <= tx && std::fabs(a.y - b.y) <= ty;
+}
+
 bool inside_or_on(const geo::Point2& p, const Box& box, double tol = 0.0) {
     return p.x >= box.xmin - tol && p.x <= box.xmax + tol && p.y >= box.ymin - tol &&
            p.y <= box.ymax + tol;
@@ -147,42 +155,49 @@ bool clip_test(double p, double q, double& t0, double& t1) {
     return true;
 }
 
+// Signed scaled dot product (q - mid) . (candidate - current). Positive iff candidate is closer
+// to q than current.
+double signed_closer_dot(const geo::Point2& q, const geo::Point2& candidate,
+                         const geo::Point2& current) {
+    const double dcx = candidate.x - current.x;
+    const double dcy = candidate.y - current.y;
+    const double mqx = 0.5 * (q.x - candidate.x) + 0.5 * (q.x - current.x);
+    const double mqy = 0.5 * (q.y - candidate.y) + 0.5 * (q.y - current.y);
+    const double sd = std::max(std::fabs(dcx), std::fabs(dcy));
+    const double sq = std::max(std::fabs(mqx), std::fabs(mqy));
+    if (is_zero(sd) || is_zero(sq)) {
+        return 0.0;
+    }
+    return (mqx / sq) * (dcx / sd) + (mqy / sq) * (dcy / sd);
+}
+
 // Compare distance(p, candidate) vs distance(p, current) via the algebraic dot product
 // (p - mid) . (candidate - current) > 0, avoiding cancellation in independent hypot() calls
 // and overflow at extreme coordinate scales.
 bool is_strictly_closer(const geo::Point2& p, const geo::Point2& candidate,
-                        const geo::Point2& current, const Box& box, double tol) {
-    const double dcx = candidate.x - current.x;
-    const double dcy = candidate.y - current.y;
-    const double mpx = 0.5 * (p.x - candidate.x) + 0.5 * (p.x - current.x);
-    const double mpy = 0.5 * (p.y - candidate.y) + 0.5 * (p.y - current.y);
-    const double sd = std::max(std::fabs(dcx), std::fabs(dcy));
-    const double sp = std::max(std::fabs(mpx), std::fabs(mpy));
-    if (is_zero(sd) || is_zero(sp)) {
-        return false;
-    }
-    const double dot = (mpx / sp) * (dcx / sd) + (mpy / sp) * (dcy / sd);
+                        const geo::Point2& current, const Box& box) {
+    const double dot = signed_closer_dot(p, candidate, current);
     if (dot > 0.0) {
         return true;
     }
     if (dot < 0.0) {
         return false;
     }
-    // Exact boundary tie: prefer the site lying inside the clipping box.
-    return inside_or_on(candidate, box, tol) && !inside_or_on(current, box, tol);
+    // Boundary tie (including sp == 0): choose the site closer to the box interior,
+    // independent of site order or whether either site lies inside the box.
+    const geo::Point2 center{0.5 * (box.xmin + box.xmax), 0.5 * (box.ymin + box.ymax)};
+    return signed_closer_dot(center, candidate, current) > 0.0;
 }
 
 dcel::FaceId nearest_site_face(const geo::Point2& p, const std::vector<geo::Point2>& sites,
-                               const std::vector<dcel::FaceId>& site_to_face, const Box& box,
-                               double tol) {
+                               const std::vector<dcel::FaceId>& site_to_face, const Box& box) {
     std::size_t best_idx = sites.size();
     dcel::FaceId best_face = -1;
     for (std::size_t i = 0; i < sites.size(); ++i) {
         if (site_to_face[i] == -1) {
             continue;
         }
-        if (best_idx == sites.size() ||
-            is_strictly_closer(p, sites[i], sites[best_idx], box, tol)) {
+        if (best_idx == sites.size() || is_strictly_closer(p, sites[i], sites[best_idx], box)) {
             best_idx = i;
             best_face = site_to_face[i];
         }
@@ -458,7 +473,7 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
     auto find_or_add_boundary_vertex = [&](const geo::Point2& raw_p) -> dcel::VertexId {
         const geo::Point2 p = clamp_to_box(raw_p, box);
         for (dcel::VertexId vid : boundary_verts) {
-            if (same_point(diagram.vertices()[static_cast<std::size_t>(vid)].pos, p, tol)) {
+            if (same_boundary_point(diagram.vertices()[static_cast<std::size_t>(vid)].pos, p)) {
                 return vid;
             }
         }
@@ -636,11 +651,11 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
         }
         const geo::Point2& pa = diagram.vertices()[static_cast<std::size_t>(a)].pos;
         const geo::Point2& pb = diagram.vertices()[static_cast<std::size_t>(b)].pos;
-        if (same_point(pa, pb, tol)) {
+        if (same_boundary_point(pa, pb)) {
             continue;
         }
         const geo::Point2 mid{0.5 * (pa.x + pb.x), 0.5 * (pa.y + pb.y)};
-        const dcel::FaceId owner = nearest_site_face(mid, unique_sites, site_to_face, box, tol);
+        const dcel::FaceId owner = nearest_site_face(mid, unique_sites, site_to_face, box);
         diagram.make_edge(a, b, owner, -1);
     }
 

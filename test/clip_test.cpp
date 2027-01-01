@@ -385,6 +385,36 @@ void test_edge_scales_and_tight_box() {
         check(rep.ok && rep.v == 4 && rep.e == 4 && rep.f == 1, "coincident bisector valid");
     }
 
+    // Reversed site order and shifted box (both sites outside) still resolve tie from interior.
+    {
+        const std::vector<geo::Point2> two_rev = {{4.0, 0.0}, {0.0, 0.0}};
+        dcel::Dcel d1;
+        d1.make_edge(-1, -1, d1.add_face(0), d1.add_face(1));
+        fortune::clip::clip_to_box(two_rev, d1, {-1.0, -1.0, 2.0, 1.0});
+        const auto r1 = dcel::validate::check(d1);
+        check(r1.ok && r1.v == 4 && r1.e == 4 && r1.f == 1, "reversed tie inside box valid");
+
+        dcel::Dcel d2;
+        d2.make_edge(-1, -1, d2.add_face(0), d2.add_face(1));
+        fortune::clip::clip_to_box(two_rev, d2, {-1.0, 1.0, 2.0, 3.0});
+        const auto r2 = dcel::validate::check(d2);
+        check(r2.ok && r2.v == 4 && r2.e == 4 && r2.f == 1, "reversed tie shifted box valid");
+    }
+
+    // Ultra-flat triangle (height 1e-14) preserves distinct upper boundary intersections.
+    {
+        const std::vector<geo::Point2> ultra = {{0.0, 0.0}, {2.0, 0.0}, {1.0, 1e-14}};
+        auto res = fortune::build(ultra);
+        check(res.status == fortune::BuildResult::Status::Ok, "1e-14 ultra-flat build ok");
+        const auto ubox = fortune::clip::bounding_box(ultra, res.diagram);
+        check(ubox.has_value(), "1e-14 ultra-flat box present");
+        if (ubox.has_value()) {
+            fortune::clip::clip_to_box(ultra, res.diagram, *ubox);
+            check(dcel::validate::check(res.diagram).ok, "1e-14 ultra-flat DCEL valid");
+            check(res.diagram.face_cycle(2).items.size() == 3, "1e-14 site 2 has 3 edges");
+        }
+    }
+
     // Unused duplicate tombstoned vertices do not break perimeter edge emission.
     {
         const std::vector<geo::Point2> two = {{0.0, 0.0}, {4.0, 0.0}};
