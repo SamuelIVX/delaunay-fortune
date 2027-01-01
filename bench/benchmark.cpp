@@ -9,6 +9,8 @@
 #include <cmath>
 #include <random>
 #include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 #include "fortune/fortune.hpp"
@@ -50,6 +52,70 @@ double percentile(std::vector<double> vals, double q) {
     return vals[lo] * (1.0 - frac) + vals[hi] * frac;
 }
 
+struct WorkerStats {
+    double median_s = 0.0;
+    double p05_s = 0.0;
+    double p95_s = 0.0;
+};
+
+std::size_t ru_maxrss_to_bytes(const struct rusage& ru) {
+#ifdef __APPLE__
+    return static_cast<std::size_t>(ru.ru_maxrss);
+#else
+    return static_cast<std::size_t>(ru.ru_maxrss) * 1024U;
+#endif
+}
+
+template <typename Fn>
+TimingRow run_isolated_workload(const std::string& algo, const std::string& dist, int n, int trials,
+                                Fn&& run_one) {
+    TimingRow row{algo, dist, n, 0.0, 0.0, 0.0, 0};
+    int fds[2] = {-1, -1};
+    if (pipe(fds) != 0) {
+        return row;
+    }
+
+    const pid_t pid = fork();
+    if (pid == 0) {
+        close(fds[0]);
+        std::vector<double> times;
+        times.reserve(static_cast<std::size_t>(trials));
+        std::mt19937_64 rng(20270801ULL + static_cast<std::uint64_t>(n) +
+                            (algo == "oracle" ? 99991ULL : 0ULL));
+        for (int t = 0; t < trials; ++t) {
+            const auto pts = make_dist(dist, n, rng);
+            const auto t0 = std::chrono::steady_clock::now();
+            run_one(pts);
+            const auto t1 = std::chrono::steady_clock::now();
+            times.push_back(std::chrono::duration<double>(t1 - t0).count());
+        }
+        WorkerStats stats{percentile(times, 0.50), percentile(times, 0.05),
+                          percentile(times, 0.95)};
+        const ssize_t written = write(fds[1], &stats, sizeof(stats));
+        (void)written;
+        close(fds[1]);
+        _exit(0);
+    }
+
+    close(fds[1]);
+    if (pid > 0) {
+        WorkerStats stats{};
+        const ssize_t nread = read(fds[0], &stats, sizeof(stats));
+        int status = 0;
+        struct rusage ru{};
+        wait4(pid, &status, 0, &ru);
+        if (nread == static_cast<ssize_t>(sizeof(stats)) && WIFEXITED(status) &&
+            WEXITSTATUS(status) == 0) {
+            row.median_s = stats.median_s;
+            row.p05_s = stats.p05_s;
+            row.p95_s = stats.p95_s;
+            row.peak_bytes = ru_maxrss_to_bytes(ru);
+        }
+    }
+    close(fds[0]);
+    return row;
+}
+
 }  // namespace
 
 std::size_t query_peak_rss_bytes() {
@@ -57,11 +123,7 @@ std::size_t query_peak_rss_bytes() {
     if (getrusage(RUSAGE_SELF, &ru) != 0) {
         return 0;
     }
-#ifdef __APPLE__
-    return static_cast<std::size_t>(ru.ru_maxrss);
-#else
-    return static_cast<std::size_t>(ru.ru_maxrss) * 1024U;
-#endif
+    return ru_maxrss_to_bytes(ru);
 }
 
 std::vector<TimingRow> run_timing_sweep(const std::vector<int>& ns, int trials) {
@@ -73,37 +135,19 @@ std::vector<TimingRow> run_timing_sweep(const std::vector<int>& ns, int trials) 
 
     for (const auto& dist : dists) {
         for (int n : ns) {
-            std::vector<double> f_times;
-            f_times.reserve(static_cast<std::size_t>(trials));
-            std::mt19937_64 rng(20270801ULL + static_cast<std::uint64_t>(n));
-
-            for (int t = 0; t < trials; ++t) {
-                const auto pts = make_dist(dist, n, rng);
-                const auto t0 = std::chrono::steady_clock::now();
-                const auto res = fortune::build(pts);
-                (void)res;
-                const auto t1 = std::chrono::steady_clock::now();
-                f_times.push_back(std::chrono::duration<double>(t1 - t0).count());
-            }
-            rows.push_back({"fortune", dist, n, percentile(f_times, 0.50),
-                            percentile(f_times, 0.05), percentile(f_times, 0.95),
-                            query_peak_rss_bytes()});
+            rows.push_back(run_isolated_workload("fortune", dist, n, trials,
+                                                 [](const std::vector<geo::Point2>& pts) {
+                                                     const auto res = fortune::build(pts);
+                                                     (void)res;
+                                                 }));
 
             // Cap O(n^2) oracle at n <= 10,000 so sweeps finish in practical time.
             if (n <= 10000) {
-                std::vector<double> o_times;
-                o_times.reserve(static_cast<std::size_t>(trials));
-                for (int t = 0; t < trials; ++t) {
-                    const auto pts = make_dist(dist, n, rng);
-                    const auto t0 = std::chrono::steady_clock::now();
-                    const auto res = oracle::triangulate(pts);
-                    (void)res;
-                    const auto t1 = std::chrono::steady_clock::now();
-                    o_times.push_back(std::chrono::duration<double>(t1 - t0).count());
-                }
-                rows.push_back({"oracle", dist, n, percentile(o_times, 0.50),
-                                percentile(o_times, 0.05), percentile(o_times, 0.95),
-                                query_peak_rss_bytes()});
+                rows.push_back(run_isolated_workload("oracle", dist, n, trials,
+                                                     [](const std::vector<geo::Point2>& pts) {
+                                                         const auto res = oracle::triangulate(pts);
+                                                         (void)res;
+                                                     }));
             }
         }
     }

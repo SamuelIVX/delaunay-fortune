@@ -4,10 +4,12 @@
  */
 #include "evidence/evidence.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -81,6 +83,34 @@ std::string generate_report(const FuzzResult& fuzz, const std::vector<MatrixRow>
 #endif
 
 #ifndef EVIDENCE_REPORT_GEN_LIB_ONLY
+namespace {
+
+bool parse_u64_arg(const char* raw, std::uint64_t& out) {
+    if (raw == nullptr || raw[0] == '\0' || raw[0] == '-') {
+        return false;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(raw, &end, 10);
+    if (errno != 0 || end == raw || *end != '\0') {
+        return false;
+    }
+    out = static_cast<std::uint64_t>(v);
+    return true;
+}
+
+bool parse_positive_int_arg(const char* raw, int& out) {
+    std::uint64_t v = 0;
+    if (!parse_u64_arg(raw, v) || v == 0 ||
+        v > static_cast<std::uint64_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+    out = static_cast<int>(v);
+    return true;
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
     std::uint64_t count = 100000;
     std::uint64_t seed = 20270808ULL;
@@ -90,11 +120,20 @@ int main(int argc, char** argv) {
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--count" && i + 1 < argc) {
-            count = std::strtoull(argv[++i], nullptr, 10);
+            if (!parse_u64_arg(argv[++i], count) || count == 0) {
+                std::cerr << "error: --count must be a positive integer\n";
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--seed" && i + 1 < argc) {
-            seed = std::strtoull(argv[++i], nullptr, 10);
+            if (!parse_u64_arg(argv[++i], seed)) {
+                std::cerr << "error: --seed must be an unsigned integer\n";
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--trials" && i + 1 < argc) {
-            trials = std::atoi(argv[++i]);
+            if (!parse_positive_int_arg(argv[++i], trials)) {
+                std::cerr << "error: --trials must be a positive integer\n";
+                return EXIT_FAILURE;
+            }
         } else if (arg == "--out" && i + 1 < argc) {
             out_path = argv[++i];
         } else {
@@ -120,6 +159,16 @@ int main(int argc, char** argv) {
         std::cerr << "error: failed writing report: " << out_path << "\n";
         return EXIT_FAILURE;
     }
-    return (fuzz.mismatches == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
+
+    bool matrix_ok = true;
+    for (const auto& r : matrix) {
+        if (!r.passed) {
+            matrix_ok = false;
+            break;
+        }
+    }
+    const bool all_ok =
+        fuzz.mismatches == 0 && matrix_ok && robust.robust_ok && robust.fast_wrong;
+    return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 #endif

@@ -50,8 +50,9 @@ RobustCase demonstrate_robust_vs_fast() {
     RobustCase out;
     out.input = build_cancellation_case();
 
-    // Always compute the oracle with robust predicates enabled first (Spec 08 R6).
-    geo::set_fast_only(false);
+    // Always compute the oracle with robust predicates enabled first (Spec 08 R6),
+    // restoring caller's original mode on return or exception.
+    FastOnlyGuard outer_guard(false);
     const auto ores = oracle::triangulate(out.input);
     const auto robust_fres = fortune::build(out.input);
     if (ores.status == oracle::BuildResult::Status::Ok &&

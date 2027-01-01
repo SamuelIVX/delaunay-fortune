@@ -75,6 +75,9 @@ std::string persist_failure(const std::string& failure_dir, const std::string& g
     const std::string path = failure_dir + "/failure_" + std::to_string(seed) + "_" +
                              std::to_string(case_index) + ".txt";
     std::ofstream out(path, std::ios::binary);
+    if (!out.is_open()) {
+        return "";
+    }
     out << "# generator=" << generator_name << " seed=" << seed << " index=" << case_index << "\n"
         << "# reason=" << reason << "\n"
         << std::setprecision(17);
@@ -82,7 +85,7 @@ std::string persist_failure(const std::string& failure_dir, const std::string& g
         out << p.x << " " << p.y << "\n";
     }
     out.close();
-    return path;
+    return out.good() ? path : "";
 }
 
 FuzzResult run_fuzz(const std::vector<Generator>& gens, std::uint64_t count, std::uint64_t seed,
@@ -118,8 +121,11 @@ FuzzResult run_fuzz(const std::vector<Generator>& gens, std::uint64_t count, std
             // Non-Ok degenerate cases (e.g., TooFewPoints/AllCollinear) are checked in matrix.
             if (static_cast<int>(ores.status) != static_cast<int>(fres.status)) {
                 ++res.mismatches;
-                res.failure_paths.push_back(
-                    persist_failure(failure_dir, g.name, seed, attempt, sites, "status mismatch"));
+                const std::string p =
+                    persist_failure(failure_dir, g.name, seed, attempt, sites, "status mismatch");
+                if (!p.empty()) {
+                    res.failure_paths.push_back(p);
+                }
             }
             continue;
         }
@@ -135,8 +141,11 @@ FuzzResult run_fuzz(const std::vector<Generator>& gens, std::uint64_t count, std
         const auto pre_dual = dcel::to_triangulation::dual_edges(fres.diagram);
         if (!oracle::checks::same_edge_set(pre_dual, expected)) {
             ++res.mismatches;
-            res.failure_paths.push_back(
-                persist_failure(failure_dir, g.name, seed, attempt, sites, "pre-clip dual"));
+            const std::string p =
+                persist_failure(failure_dir, g.name, seed, attempt, sites, "pre-clip dual");
+            if (!p.empty()) {
+                res.failure_paths.push_back(p);
+            }
             continue;
         }
 
@@ -144,8 +153,11 @@ FuzzResult run_fuzz(const std::vector<Generator>& gens, std::uint64_t count, std
         const auto post_dual = dcel::to_triangulation::dual_edges(fres.diagram);
         if (!oracle::checks::same_edge_set(post_dual, expected)) {
             ++res.mismatches;
-            res.failure_paths.push_back(
-                persist_failure(failure_dir, g.name, seed, attempt, sites, "post-clip dual"));
+            const std::string p =
+                persist_failure(failure_dir, g.name, seed, attempt, sites, "post-clip dual");
+            if (!p.empty()) {
+                res.failure_paths.push_back(p);
+            }
         }
     }
     return res;
