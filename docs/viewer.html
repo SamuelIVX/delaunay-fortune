@@ -18,7 +18,28 @@
       --accent: #2a7f62;
       --accent-soft: rgba(42, 127, 98, 0.12);
       --secondary: #c87a2e;
+      --primary-btn-bg: #2a7f62;
+      --primary-btn-hover: #236b52;
+      --primary-btn-text: #ffffff;
       --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0d1b2a;
+      --surface: rgba(16, 30, 46, 0.90);
+      --surface-raised: #172a40;
+      --surface-hover: #1f3652;
+      --border: rgba(224, 230, 237, 0.10);
+      --border-strong: rgba(224, 230, 237, 0.20);
+      --text: #e0e6ed;
+      --text-2: #9fb2c7;
+      --text-3: #6f86a0;
+      --accent: #5fb3f6;
+      --accent-soft: rgba(95, 179, 246, 0.15);
+      --secondary: #e8a838;
+      --primary-btn-bg: #5fb3f6;
+      --primary-btn-hover: #7cc4fa;
+      --primary-btn-text: #0b1622;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -173,9 +194,10 @@
     .btn:active { transform: scale(0.97); }
     .btn:focus-visible, .select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     .btn.primary {
-      background: var(--accent); color: #ffffff; border-color: transparent;
+      background: var(--primary-btn-bg); color: var(--primary-btn-text); border-color: transparent;
     }
-    .btn.primary:hover { background: #236b52; }
+    .btn.primary:hover { background: var(--primary-btn-hover); }
+    .head-actions { display: flex; align-items: center; gap: 2px; }
     .btn.active {
       background: var(--accent-soft); border-color: var(--accent); color: var(--text);
     }
@@ -261,11 +283,29 @@
           <span class="title-dot"></span>
           <h1>delaunay-fortune</h1>
         </div>
-        <button class="icon-btn" id="btn-collapse" type="button" aria-label="Collapse controls" title="Collapse to dot">
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <line x1="3.5" y1="8" x2="12.5" y2="8" />
-          </svg>
-        </button>
+        <div class="head-actions">
+          <button class="icon-btn" id="btn-theme" type="button" aria-label="Toggle dark theme" title="Switch theme">
+            <svg id="icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z" />
+            </svg>
+            <svg id="icon-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="display:none">
+              <circle cx="8" cy="8" r="3" />
+              <line x1="8" y1="1.5" x2="8" y2="3" />
+              <line x1="8" y1="13" x2="8" y2="14.5" />
+              <line x1="1.5" y1="8" x2="3" y2="8" />
+              <line x1="13" y1="8" x2="14.5" y2="8" />
+              <line x1="3.4" y1="3.4" x2="4.5" y2="4.5" />
+              <line x1="11.5" y1="11.5" x2="12.6" y2="12.6" />
+              <line x1="12.6" y1="3.4" x2="11.5" y2="4.5" />
+              <line x1="4.5" y1="11.5" x2="3.4" y2="12.6" />
+            </svg>
+          </button>
+          <button class="icon-btn" id="btn-collapse" type="button" aria-label="Collapse controls" title="Collapse to dot">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <line x1="3.5" y1="8" x2="12.5" y2="8" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       <div class="tabs" role="tablist" aria-label="3D mode">
@@ -505,8 +545,32 @@
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
 
+    const THEMES = {
+      light: {
+        bg: 0xeef0ee, gridA: 0xc4cdc7, gridB: 0xdce2de,
+        edge: 0x24332d, edgeOp: 0.72, dot: 0x1b2421,
+        dual: 0x2a7f62, accent: 0x2a7f62, accentEm: 0x0b241b,
+        sel: 0xc87a2e, selEm: 0x2d1a06, dimMix: 0xeef0ee,
+        paraFill: 0x2a7f62, paraEdge: 0x1b2421, paraPt: 0xc87a2e, bowl: 0x9aa6a0,
+        cone: 0x2a7f62, sweep: 0xc87a2e, fillLight: 0xb8cec3,
+      },
+      dark: {
+        bg: 0x0d1b2a, gridA: 0x243b55, gridB: 0x16283d,
+        edge: 0xe0e6ed, edgeOp: 0.58, dot: 0xf8fafc,
+        dual: 0x5fb3f6, accent: 0x5fb3f6, accentEm: 0x0d2840,
+        sel: 0xe8a838, selEm: 0x3b2606, dimMix: 0x0d1b2a,
+        paraFill: 0x5fb3f6, paraEdge: 0xe0e6ed, paraPt: 0xe8a838, bowl: 0x3c5875,
+        cone: 0x5fb3f6, sweep: 0xe8a838, fillLight: 0x5fb3f6,
+      },
+    };
+    let themeName = 'light';
+    try {
+      if (localStorage.getItem('df-theme') === 'dark') themeName = 'dark';
+    } catch {}
+    const T = () => THEMES[themeName];
+
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xeef0ee);
+    scene.background = new THREE.Color(T().bg);
 
     const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 100);
     camera.position.set(2.35, 2.25, 2.75);
@@ -522,11 +586,11 @@
     const key = new THREE.DirectionalLight(0xfffdf8, 0.85);
     key.position.set(4, 7, 3);
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xb8cec3, 0.45);
+    const fill = new THREE.DirectionalLight(T().fillLight, 0.45);
     fill.position.set(-4, 2, -3);
     scene.add(fill);
 
-    const grid = new THREE.GridHelper(3.0, 12, 0xc4cdc7, 0xdce2de);
+    let grid = new THREE.GridHelper(3.0, 12, T().gridA, T().gridB);
     grid.position.y = -0.002;
     scene.add(grid);
 
@@ -617,9 +681,11 @@
       return map;
     }
 
-    // Porcelain-to-pale-sage palette for crisp gallery contrast.
     function colorForIndex(i, total) {
       const t = i / Math.max(total - 1, 1);
+      if (themeName === 'dark') {
+        return new THREE.Color().setHSL(0.58 - t * 0.05, 0.42, 0.28 + t * 0.14);
+      }
       return new THREE.Color().setHSL(0.41 - t * 0.04, 0.14 + t * 0.08, 0.80 + t * 0.11);
     }
 
@@ -659,14 +725,14 @@
 
         const edges = new THREE.LineSegments(
           new THREE.EdgesGeometry(geom),
-          new THREE.LineBasicMaterial({ color: 0x24332d, transparent: true, opacity: 0.72 })
+          new THREE.LineBasicMaterial({ color: T().edge, transparent: true, opacity: T().edgeOp })
         );
         groups.prisms.add(edges);
 
         const [sx, sy] = normSites[cell.site];
         const dot = new THREE.Mesh(
           new THREE.SphereGeometry(0.018, 12, 12),
-          new THREE.MeshBasicMaterial({ color: 0x1b2421 })
+          new THREE.MeshBasicMaterial({ color: T().dot })
         );
         dot.position.set(sx, h + 0.018, -sy);
         groups.prisms.add(dot);
@@ -674,7 +740,7 @@
 
       if (data.cells.length === 0) {
         const dotGeom = new THREE.SphereGeometry(0.028, 12, 12);
-        const dotMat = new THREE.MeshBasicMaterial({ color: 0x1b2421 });
+        const dotMat = new THREE.MeshBasicMaterial({ color: T().dot });
         for (const [sx, sy] of normSites) {
           const dot = new THREE.Mesh(dotGeom, dotMat);
           dot.position.set(sx, 0.028, -sy);
@@ -693,7 +759,7 @@
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         groups.prisms.add(new THREE.LineSegments(
-          g, new THREE.LineBasicMaterial({ color: 0x2a7f62, transparent: true, opacity: 0.58 })
+          g, new THREE.LineBasicMaterial({ color: T().dual, transparent: true, opacity: 0.62 })
         ));
       }
       applySelection();
@@ -707,13 +773,13 @@
           m.material.color.copy(m.userData.baseColor);
           m.material.emissive.setHex(0x000000);
         } else if (s === selectedSite) {
-          m.material.color.setHex(0xc87a2e);
-          m.material.emissive.setHex(0x2d1a06);
+          m.material.color.setHex(T().sel);
+          m.material.emissive.setHex(T().selEm);
         } else if (neighbors[selectedSite].has(s)) {
-          m.material.color.setHex(0x2a7f62);
-          m.material.emissive.setHex(0x0b241b);
+          m.material.color.setHex(T().accent);
+          m.material.emissive.setHex(T().accentEm);
         } else {
-          m.material.color.copy(m.userData.baseColor).lerp(new THREE.Color(0xeef0ee), 0.45);
+          m.material.color.copy(m.userData.baseColor).lerp(new THREE.Color(T().dimMix), 0.48);
           m.material.emissive.setHex(0x000000);
         }
       }
@@ -728,19 +794,19 @@
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 9), 3));
       paraMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
-        color: 0x2a7f62, roughness: 0.48, metalness: 0.04,
-        side: THREE.DoubleSide, transparent: true, opacity: 0.56
+        color: T().paraFill, roughness: 0.48, metalness: 0.04,
+        side: THREE.DoubleSide, transparent: true, opacity: 0.58
       }));
       groups.paraboloid.add(paraMesh);
 
       const eg = new THREE.BufferGeometry();
       eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 18), 3));
-      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0x1b2421 }));
+      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: T().paraEdge }));
       groups.paraboloid.add(paraEdges);
 
       const pg = new THREE.BufferGeometry();
       pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(normSites.length * 3), 3));
-      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xc87a2e, size: 0.068 }));
+      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: T().paraPt, size: 0.068 }));
       groups.paraboloid.add(paraPts);
 
       const bowlGeom = new THREE.PlaneGeometry(2.6, 2.6, 26, 26);
@@ -752,7 +818,7 @@
       }
       bowlGeom.computeVertexNormals();
       bowlMesh = new THREE.Mesh(bowlGeom, new THREE.MeshBasicMaterial({
-        color: 0x9aa6a0, wireframe: true, transparent: true, opacity: 0.38
+        color: T().bowl, wireframe: true, transparent: true, opacity: 0.36
       }));
       groups.paraboloid.add(bowlMesh);
       updateParaboloid();
@@ -793,15 +859,16 @@
     function buildCones() {
       clearGroup(groups.cones);
       coneMeshes = [];
-      const h = 1.15;
+      // Compact unit-slope (45 deg) cones so individual sites and the beach line stay legible.
+      const h = 0.52;
       const coneGeom = new THREE.ConeGeometry(h, h, 24, 1, true);
       coneGeom.rotateX(Math.PI);
       coneGeom.translate(0, h * 0.5, 0);
 
       normSites.forEach(([x, y], i) => {
         const mat = new THREE.MeshStandardMaterial({
-          color: 0x2a7f62, transparent: true,
-          opacity: 0.22 + (i % 3) * 0.04, side: THREE.DoubleSide, depthWrite: false
+          color: T().cone, transparent: true,
+          opacity: 0.14 + (i % 3) * 0.03, side: THREE.DoubleSide, depthWrite: false
         });
         const cone = new THREE.Mesh(coneGeom, mat);
         cone.position.set(x, 0, -y);
@@ -811,17 +878,17 @@
 
         const dot = new THREE.Mesh(
           new THREE.SphereGeometry(0.022, 12, 12),
-          new THREE.MeshBasicMaterial({ color: 0x1b2421 })
+          new THREE.MeshBasicMaterial({ color: T().dot })
         );
         dot.position.set(x, 0.02, -y);
         groups.cones.add(dot);
       });
 
-      const spGeom = new THREE.PlaneGeometry(2.8, 2.2);
+      const spGeom = new THREE.PlaneGeometry(2.6, 1.3);
       // Tilt 45 degrees so worldY = -worldZ - sweepPos matches the unit-slope cones.
       spGeom.rotateX(-Math.PI / 4);
       sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({
-        color: 0xc87a2e, transparent: true, opacity: 0.16,
+        color: T().sweep, transparent: true, opacity: 0.16,
         side: THREE.DoubleSide, depthWrite: false
       }));
       sweepPlane.position.y = 0.0;
@@ -829,7 +896,7 @@
 
       beachLine = new THREE.Line(
         new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: 0xc87a2e })
+        new THREE.LineBasicMaterial({ color: T().sweep })
       );
       groups.cones.add(beachLine);
       updateCones();
@@ -1054,7 +1121,32 @@
       clampDock();
     });
 
+    function applyTheme(next) {
+      themeName = next;
+      document.documentElement.setAttribute('data-theme', next);
+      document.getElementById('icon-moon').style.display = next === 'light' ? 'block' : 'none';
+      document.getElementById('icon-sun').style.display = next === 'dark' ? 'block' : 'none';
+      try { localStorage.setItem('df-theme', next); } catch {}
+      scene.background.setHex(T().bg);
+      fill.color.setHex(T().fillLight);
+      scene.remove(grid);
+      grid.geometry.dispose();
+      grid.material.dispose();
+      grid = new THREE.GridHelper(3.0, 12, T().gridA, T().gridB);
+      grid.position.y = -0.002;
+      scene.add(grid);
+      const keepSel = selectedSite;
+      loadDataset(data, false);
+      selectedSite = keepSel;
+      applySelection();
+    }
+
+    document.getElementById('btn-theme').onclick = () => {
+      applyTheme(themeName === 'light' ? 'dark' : 'light');
+    };
+
     loadDataset(DEFAULT_DATA, true);
+    applyTheme(themeName);
     setMode('prisms');
 
     function animate() {
