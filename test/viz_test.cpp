@@ -278,6 +278,25 @@ void test_aspect_ratio_and_zero_span() {
         check(contains(esvg, "height=\"960.000\""), "empty diagram keeps unit-box height");
     }
 
+    // Extreme finite bounds (subtracting xmin/xmax overflows) stay finite.
+    {
+        const fortune::clip::Box ex_x{-1e308, 0.0, 1e308, 1.0};
+        const viz::View vx = viz::fit(ex_x, opts);
+        const geo::Point2 lx = vx.map({-1e308, 0.0});
+        const geo::Point2 rx = vx.map({1e308, 1.0});
+        check(std::isfinite(lx.x) && std::isfinite(lx.y) && std::isfinite(rx.x) &&
+                  std::isfinite(rx.y),
+              "extreme horizontal bounds map finitely");
+
+        const fortune::clip::Box ex_y{0.0, -1e308, 1.0, 1e308};
+        const viz::View vy = viz::fit(ex_y, opts);
+        const geo::Point2 ly = vy.map({0.0, -1e308});
+        const geo::Point2 ry = vy.map({1.0, 1e308});
+        check(std::isfinite(ly.x) && std::isfinite(ly.y) && std::isfinite(ry.x) &&
+                  std::isfinite(ry.y),
+              "extreme vertical bounds map finitely");
+    }
+
     // Sweepline below clipped box remains inside viewport bounds.
     const std::vector<geo::Point2> bsites = {{0.0, 0.0}, {4.0, 0.0}, {2.0, 1.0}};
     auto bfres = fortune::build(bsites);

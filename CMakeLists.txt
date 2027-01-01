@@ -102,3 +102,26 @@ add_executable(predicate_fuzz test/fuzz/predicate_fuzz.cpp)
 target_link_libraries(predicate_fuzz PRIVATE geo)
 target_include_directories(predicate_fuzz PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
 add_test(NAME predicate_fuzz COMMAND predicate_fuzz)
+
+add_library(evidence_lib
+    bench/benchmark.cpp
+    test/evidence/fuzz_campaign.cpp
+    test/evidence/degeneracy_matrix.cpp
+    test/evidence/robust_vs_fast.cpp
+    tools/report_gen.cpp
+)
+target_link_libraries(evidence_lib PUBLIC fortune dcel oracle geo)
+target_include_directories(evidence_lib PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test"
+)
+target_compile_options(evidence_lib PUBLIC ${DF_STRICT_FLAGS})
+target_compile_definitions(evidence_lib PRIVATE EVIDENCE_REPORT_GEN_LIB_ONLY=1)
+
+add_executable(evidence_test test/evidence/evidence_test.cpp)
+target_link_libraries(evidence_test PRIVATE evidence_lib)
+add_test(NAME evidence_test COMMAND evidence_test)
+
+add_executable(report_gen tools/report_gen.cpp)
+target_link_libraries(report_gen PRIVATE evidence_lib)
+target_compile_definitions(report_gen PRIVATE EVIDENCE_REPORT_GEN_CLI_ONLY=1)

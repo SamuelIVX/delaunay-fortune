@@ -246,25 +246,36 @@ std::string render_scene(const dcel::Dcel* clipped, const oracle::Triangulation*
 View fit(const fortune::clip::Box& world, const RenderOpts& opts) {
     const double avail_w = std::max(1.0, static_cast<double>(opts.width - 2 * opts.padding));
     const double avail_h = std::max(1.0, static_cast<double>(opts.height - 2 * opts.padding));
-    const double world_w = std::fabs(world.xmax - world.xmin);
-    const double world_h = std::fabs(world.ymax - world.ymin);
+    const double raw_w = world.xmax - world.xmin;
+    const double raw_h = world.ymax - world.ymin;
+    const bool wide_x = !std::isfinite(raw_w);
+    const bool wide_y = !std::isfinite(raw_h);
 
-    double s = 1.0;
-    if (world_w > 0.0 && world_h > 0.0) {
-        s = std::min(avail_w / world_w, avail_h / world_h);
-    } else if (world_w > 0.0) {
-        s = avail_w / world_w;
-    } else if (world_h > 0.0) {
-        s = avail_h / world_h;
-    }
+    const double half_w = std::fabs(0.5 * world.xmax - 0.5 * world.xmin);
+    const double half_h = std::fabs(0.5 * world.ymax - 0.5 * world.ymin);
+    const double world_w = wide_x ? half_w : std::fabs(raw_w);
+    const double world_h = wide_y ? half_h : std::fabs(raw_h);
+
+    auto scale_for = [](double avail, double span, bool halved) {
+        if (!(span > 0.0)) {
+            return std::numeric_limits<double>::infinity();
+        }
+        return halved ? (0.5 * (avail / span)) : (avail / span);
+    };
+
+    const double sx_cand = scale_for(avail_w, world_w, wide_x);
+    const double sy_cand = scale_for(avail_h, world_h, wide_y);
+    double s = std::min(sx_cand, sy_cand);
     if (!std::isfinite(s) || s <= 0.0) {
         s = 1.0;
     }
 
-    const double ref_x = world.xmin;
-    const double ref_y = world.ymin;
-    const double tx = 0.5 * static_cast<double>(opts.width) - 0.5 * s * world_w;
-    const double ty = 0.5 * static_cast<double>(opts.height) + 0.5 * s * world_h;
+    const double ref_x = wide_x ? (0.5 * world.xmin + 0.5 * world.xmax) : world.xmin;
+    const double ref_y = wide_y ? (0.5 * world.ymin + 0.5 * world.ymax) : world.ymin;
+    const double tx = wide_x ? (0.5 * static_cast<double>(opts.width))
+                             : (0.5 * static_cast<double>(opts.width) - 0.5 * s * world_w);
+    const double ty = wide_y ? (0.5 * static_cast<double>(opts.height))
+                             : (0.5 * static_cast<double>(opts.height) + 0.5 * s * world_h);
 
     return View{s, -s, tx, ty, ref_x, ref_y};
 }
