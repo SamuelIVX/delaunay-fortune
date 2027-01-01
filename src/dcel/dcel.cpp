@@ -43,13 +43,11 @@ HalfEdgeId Dcel::make_edge(VertexId u, VertexId v, FaceId left, FaceId right) {
         vertices_[v].an_outgoing = t;
     }
     if (left >= 0 && left < static_cast<FaceId>(faces_.size()) &&
-        (faces_[left].a_boundary == -1 ||
-         (u != v && !is_active(faces_[left].a_boundary)))) {
+        (faces_[left].a_boundary == -1 || (u != v && !is_active(faces_[left].a_boundary)))) {
         faces_[left].a_boundary = h;
     }
     if (right >= 0 && right < static_cast<FaceId>(faces_.size()) &&
-        (faces_[right].a_boundary == -1 ||
-         (u != v && !is_active(faces_[right].a_boundary)))) {
+        (faces_[right].a_boundary == -1 || (u != v && !is_active(faces_[right].a_boundary)))) {
         faces_[right].a_boundary = t;
     }
     return h;

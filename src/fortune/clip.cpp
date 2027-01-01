@@ -593,10 +593,12 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
             continue;
         }
         const dcel::VertexId u = diagram.origin(he_id);
-        if (u != -1 && is_on_boundary(diagram.vertices()[static_cast<std::size_t>(u)].pos, box,
-                                      tol)) {
-            const dcel::VertexId canon =
-                find_or_add_boundary_vertex(diagram.vertices()[static_cast<std::size_t>(u)].pos);
+        if (u == -1) {
+            continue;
+        }
+        const geo::Point2 pos = diagram.vertices()[static_cast<std::size_t>(u)].pos;
+        if (is_on_boundary(pos, box, tol)) {
+            const dcel::VertexId canon = find_or_add_boundary_vertex(pos);
             if (canon != u) {
                 diagram.set_origin(he_id, canon);
             }
