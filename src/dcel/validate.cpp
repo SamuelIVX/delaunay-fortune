@@ -69,16 +69,19 @@ Report check(const Dcel& dcel) {
     }
 
     // (c) Every bounded face cycle must close cleanly with consistent incident_face.
-    // Fallback to any active half-edge of face f if faces[f].a_boundary was tombstoned.
+    // Fallback to any active non-self-loop half-edge of face f if faces[f].a_boundary was
+    // tombstoned.
     std::vector<HalfEdgeId> face_start(faces.size(), -1);
     for (HalfEdgeId h = 0; h < n_he; ++h) {
         if (!hedges[h].active) {
             continue;
         }
         const FaceId fi = hedges[h].incident_face;
-        if (fi >= 0 && fi < static_cast<FaceId>(faces.size()) &&
-            face_start[static_cast<std::size_t>(fi)] == -1) {
-            face_start[static_cast<std::size_t>(fi)] = h;
+        if (fi >= 0 && fi < static_cast<FaceId>(faces.size())) {
+            const bool is_self_loop = (dcel.origin(h) == dcel.target(h));
+            if (face_start[static_cast<std::size_t>(fi)] == -1 && !is_self_loop) {
+                face_start[static_cast<std::size_t>(fi)] = h;
+            }
         }
     }
 

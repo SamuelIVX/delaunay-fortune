@@ -13,7 +13,9 @@
 namespace fortune::clip {
 namespace {
 
-bool is_zero(double x) { return std::fabs(x) <= 0.0; }
+bool is_zero(double x) {
+    return std::fabs(x) <= 0.0;
+}
 
 bool same_point(const geo::Point2& a, const geo::Point2& b, double tol) {
     return std::fabs(a.x - b.x) <= tol && std::fabs(a.y - b.y) <= tol;

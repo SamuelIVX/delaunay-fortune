@@ -43,11 +43,13 @@ HalfEdgeId Dcel::make_edge(VertexId u, VertexId v, FaceId left, FaceId right) {
         vertices_[v].an_outgoing = t;
     }
     if (left >= 0 && left < static_cast<FaceId>(faces_.size()) &&
-        (faces_[left].a_boundary == -1 || !is_active(faces_[left].a_boundary))) {
+        (faces_[left].a_boundary == -1 ||
+         (u != v && !is_active(faces_[left].a_boundary)))) {
         faces_[left].a_boundary = h;
     }
     if (right >= 0 && right < static_cast<FaceId>(faces_.size()) &&
-        (faces_[right].a_boundary == -1 || !is_active(faces_[right].a_boundary))) {
+        (faces_[right].a_boundary == -1 ||
+         (u != v && !is_active(faces_[right].a_boundary)))) {
         faces_[right].a_boundary = t;
     }
     return h;
@@ -164,11 +166,20 @@ Dcel::FaceWalk Dcel::face_cycle(FaceId f) const {
     HalfEdgeId start = faces_[f].a_boundary;
     if (!is_active(start)) {
         start = -1;
+        HalfEdgeId fallback_self_loop = -1;
         for (HalfEdgeId h = 0; h < static_cast<HalfEdgeId>(half_edges_.size()); ++h) {
             if (half_edges_[h].active && half_edges_[h].incident_face == f) {
-                start = h;
-                break;
+                if (origin(h) != target(h)) {
+                    start = h;
+                    break;
+                }
+                if (fallback_self_loop == -1) {
+                    fallback_self_loop = h;
+                }
             }
+        }
+        if (start == -1) {
+            start = fallback_self_loop;
         }
         if (start == -1) {
             return walk;

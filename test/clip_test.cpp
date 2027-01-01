@@ -18,7 +18,9 @@
 
 namespace {
 
-bool approx(double a, double b, double tol = 1e-9) { return std::fabs(a - b) <= tol; }
+bool approx(double a, double b, double tol = 1e-9) {
+    return std::fabs(a - b) <= tol;
+}
 
 // R1: bounding_box encloses all sites AND finite Voronoi vertices with frac/min_abs margins.
 void test_bounding_box_margin() {
@@ -232,6 +234,7 @@ void test_edge_scales_and_tight_box() {
     // Interior segment with subnormal dx must remain accepted.
     const auto sub_seg = fortune::clip::clip_segment({0.0, 1.0}, {1e-310, 2.0}, box);
     assert(sub_seg.has_value() && approx(sub_seg->first.y, 1.0) && approx(sub_seg->second.y, 2.0));
+    (void)sub_seg;
 
     // Huge single site bounding_box does not collapse to zero width.
     {
