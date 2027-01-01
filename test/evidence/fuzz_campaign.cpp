@@ -25,8 +25,8 @@ namespace {
 std::vector<geo::Point2> gen_clustered(std::mt19937_64& rng, int n) {
     std::uniform_int_distribution<int> cluster_pick(0, 3);
     std::normal_distribution<double> spread(0.0, 2.0);
-    const geo::Point2 centers[4] = {{-500.0, -500.0}, {500.0, -500.0},
-                                    {-500.0, 500.0}, {500.0, 500.0}};
+    const geo::Point2 centers[4] = {
+        {-500.0, -500.0}, {500.0, -500.0}, {-500.0, 500.0}, {500.0, 500.0}};
     std::vector<geo::Point2> pts;
     pts.reserve(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i) {

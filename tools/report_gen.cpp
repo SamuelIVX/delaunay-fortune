@@ -117,25 +117,26 @@ int main(int argc, char** argv) {
     int trials = 5;
     std::string out_path = "reports/latest.md";
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "--count" && i + 1 < argc) {
-            if (!parse_u64_arg(argv[++i], count) || count == 0) {
+    int i = 1;
+    while (i < argc) {
+        const std::string arg = argv[i++];
+        if (arg == "--count" && i < argc) {
+            if (!parse_u64_arg(argv[i++], count) || count == 0) {
                 std::cerr << "error: --count must be a positive integer\n";
                 return EXIT_FAILURE;
             }
-        } else if (arg == "--seed" && i + 1 < argc) {
-            if (!parse_u64_arg(argv[++i], seed)) {
+        } else if (arg == "--seed" && i < argc) {
+            if (!parse_u64_arg(argv[i++], seed)) {
                 std::cerr << "error: --seed must be an unsigned integer\n";
                 return EXIT_FAILURE;
             }
-        } else if (arg == "--trials" && i + 1 < argc) {
-            if (!parse_positive_int_arg(argv[++i], trials)) {
+        } else if (arg == "--trials" && i < argc) {
+            if (!parse_positive_int_arg(argv[i++], trials)) {
                 std::cerr << "error: --trials must be a positive integer\n";
                 return EXIT_FAILURE;
             }
-        } else if (arg == "--out" && i + 1 < argc) {
-            out_path = argv[++i];
+        } else if (arg == "--out" && i < argc) {
+            out_path = argv[i++];
         } else {
             std::cerr << "usage: report_gen [--count N] [--seed S] [--trials T] [--out PATH]\n";
             return EXIT_FAILURE;

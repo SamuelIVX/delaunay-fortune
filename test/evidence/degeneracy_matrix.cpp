@@ -26,9 +26,11 @@ std::vector<MatrixRow> run_degeneracy_matrix() {
 
         if (ores.duplicates_removed != fres.duplicates_removed) {
             row.passed = false;
-            row.note = "duplicates_removed mismatch (oracle=" +
-                       std::to_string(ores.duplicates_removed) +
-                       ", fortune=" + std::to_string(fres.duplicates_removed) + ")";
+            row.note = "duplicates_removed mismatch (oracle=";
+            row.note += std::to_string(ores.duplicates_removed);
+            row.note += ", fortune=";
+            row.note += std::to_string(fres.duplicates_removed);
+            row.note += ")";
             rows.push_back(row);
             continue;
         }

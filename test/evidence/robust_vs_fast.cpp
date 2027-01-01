@@ -35,12 +35,9 @@ std::vector<geo::Point2> build_cancellation_case() {
     // Stage A plain-double orient2d loses sign precision and produces a wrong dual/invalid DCEL,
     // while adaptive+exact Stage B/C matches the robust oracle (Spec 08 R6).
     return {
-        {1.9325575999982858, 1.9325575999982865},
-        {1.3778244813367815, 1.3778244813367853},
-        {1.8548885678287974, 1.8548885678287883},
-        {1.4692429121659671, 1.4692429121659707},
-        {1.0478119819387557, 1.0478119819387539},
-        {1.017659254145211, 1.0176592541452159},
+        {1.9325575999982858, 1.9325575999982865}, {1.3778244813367815, 1.3778244813367853},
+        {1.8548885678287974, 1.8548885678287883}, {1.4692429121659671, 1.4692429121659707},
+        {1.0478119819387557, 1.0478119819387539}, {1.017659254145211, 1.0176592541452159},
     };
 }
 
@@ -79,41 +76,6 @@ RobustCase demonstrate_robust_vs_fast() {
     } catch (...) {
         out.fast_wrong = true;
         out.note = "fast-only threw exception";
-    }
-
-    // Verify if the default shifted grid didn't trigger fast_wrong; probe exact Shewchuk-style
-    // near-cocircular tie with an explicit radius perturbation where plain double flips sign.
-    if (!out.fast_wrong) {
-        const double shift = 1e7;
-        const std::vector<geo::Point2> alt = {
-            {shift, shift},
-            {shift + 1.0, shift},
-            {shift + 1.0, shift + 1.0},
-            {shift, shift + 1.0 + 1e-9},
-            {shift + 0.5, shift + 0.5 + 1e-10},
-        };
-        const auto aores = oracle::triangulate(alt);
-        const auto arob = fortune::build(alt);
-        bool alt_rob_ok = aores.status == oracle::BuildResult::Status::Ok &&
-                          arob.status == fortune::BuildResult::Status::Ok &&
-                          oracle::checks::same_edge_set(
-                              dcel::to_triangulation::dual_edges(arob.diagram),
-                              aores.tri.edge_set());
-        if (alt_rob_ok) {
-            FastOnlyGuard guard(true);
-            const auto afast = fortune::build(alt);
-            const bool alt_fast_bad =
-                afast.status != fortune::BuildResult::Status::Ok ||
-                !dcel::validate::check(afast.diagram).ok ||
-                !oracle::checks::same_edge_set(
-                    dcel::to_triangulation::dual_edges(afast.diagram), aores.tri.edge_set());
-            if (alt_fast_bad) {
-                out.input = alt;
-                out.robust_ok = true;
-                out.fast_wrong = true;
-                out.note = "fast-only diverged on shifted near-cocircular input";
-            }
-        }
     }
 
     return out;
