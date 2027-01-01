@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <locale>
 #include <sstream>
 #include <string>
@@ -68,7 +69,7 @@ std::string serialize_json(const dcel::Dcel& diagram, const oracle::Triangulatio
                            const fortune::clip::Box& box) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
-    out << std::setprecision(10);
+    out << std::setprecision(std::numeric_limits<double>::max_digits10);
 
     out << "{\n";
     out << "  \"box\": {\"xmin\": " << box.xmin << ", \"ymin\": " << box.ymin

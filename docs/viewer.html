@@ -44,8 +44,12 @@
     .check input { accent-color: var(--accent); }
     .info { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 11.5px; color: var(--muted); line-height: 1.45; }
     .info strong { color: var(--text); }
-    .file-label { display: block; text-align: center; margin-top: 8px; }
-    input[type="file"] { display: none; }
+    .file-label { display: block; text-align: center; margin-top: 8px; position: relative; cursor: pointer; }
+    .file-label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+    input[type="file"] {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
     .legend { position: fixed; bottom: 14px; right: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 11.5px; color: var(--muted); }
   </style>
   <script type="importmap">
@@ -76,7 +80,7 @@
         <button id="btn-dist" class="btn">Height: Dist</button>
       </div>
       <div class="control">
-        <label><span>Height scale</span><span id="val-height">1.0x</span></label>
+        <label for="rng-height"><span>Height scale</span><span id="val-height">1.0x</span></label>
         <input id="rng-height" type="range" min="0.15" max="2.5" step="0.05" value="1.0" />
       </div>
       <label class="check"><input id="chk-dual" type="checkbox" checked />Show Delaunay overlay</label>
@@ -85,7 +89,7 @@
 
     <div id="ctrl-paraboloid" style="display:none">
       <div class="control">
-        <label><span>Lift factor (x² + z²)</span><span id="val-lift">1.00</span></label>
+        <label for="rng-lift"><span>Lift factor (x² + z²)</span><span id="val-lift">1.00</span></label>
         <input id="rng-lift" type="range" min="0" max="1" step="0.01" value="1.0" />
       </div>
       <label class="check"><input id="chk-bowl" type="checkbox" checked />Show paraboloid bowl</label>
@@ -94,7 +98,7 @@
 
     <div id="ctrl-cones" style="display:none">
       <div class="control">
-        <label><span>Sweep position</span><span id="val-sweep">0.20</span></label>
+        <label for="rng-sweep"><span>Sweep position</span><span id="val-sweep">0.20</span></label>
         <input id="rng-sweep" type="range" min="-1.1" max="1.15" step="0.01" value="0.20" />
       </div>
       <div class="row">
@@ -266,8 +270,8 @@
         miny = Math.min(miny, y); maxy = Math.max(maxy, y);
       }
       const cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5;
-      const span = Math.max(maxx - minx, maxy - miny, 1e-6);
-      const s = 2.0 / span;
+      const rawSpan = Math.max(maxx - minx, maxy - miny);
+      const s = rawSpan > 0 ? (2.0 / rawSpan) : 1.0;
       const map = ([x, y]) => [(x - cx) * s, (y - cy) * s];
 
       normSites = raw.sites.map(map);
@@ -324,6 +328,16 @@
         dot.position.set(sx, h + 0.02, -sy);
         groups.prisms.add(dot);
       });
+
+      if (data.cells.length === 0) {
+        const dotGeom = new THREE.SphereGeometry(0.03, 12, 12);
+        const dotMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+        for (const [sx, sy] of normSites) {
+          const dot = new THREE.Mesh(dotGeom, dotMat);
+          dot.position.set(sx, 0.03, -sy);
+          groups.prisms.add(dot);
+        }
+      }
 
       if (document.getElementById('chk-dual').checked) {
         const pos = [];
@@ -456,10 +470,11 @@
         groups.cones.add(dot);
       });
 
-      const spGeom = new THREE.PlaneGeometry(2.8, 1.5);
-      spGeom.rotateY(0);
+      const spGeom = new THREE.PlaneGeometry(2.8, 2.2);
+      // Tilt 45 degrees so worldY = -worldZ - sweepPos matches the unit-slope cones.
+      spGeom.rotateX(-Math.PI / 4);
       sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
-      sweepPlane.position.y = 0.65;
+      sweepPlane.position.y = 0.0;
       groups.cones.add(sweepPlane);
 
       beachLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x34d399 }));
@@ -536,13 +551,39 @@
     document.getElementById('chk-plane').onchange = updateCones;
     document.getElementById('btn-play').onclick = () => { playing = !playing; document.getElementById('btn-play').textContent = playing ? 'Pause' : 'Play'; };
     document.getElementById('btn-reset-sweep').onclick = () => { sweepPos = 1.1; updateCones(); };
+    function isFinitePoint(p) {
+      return Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+    }
+
+    function isValidDataset(d) {
+      if (!d || !Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) {
+        return false;
+      }
+      if (d.sites.length === 0 || !d.sites.every(isFinitePoint)) return false;
+      const n = d.sites.length;
+      const inRange = i => Number.isInteger(i) && i >= 0 && i < n;
+      for (const cell of d.cells) {
+        if (!cell || !inRange(cell.site) || !Array.isArray(cell.poly) || !cell.poly.every(isFinitePoint)) {
+          return false;
+        }
+      }
+      for (const tri of d.delaunay) {
+        if (!Array.isArray(tri) || tri.length !== 3 || !tri.every(inRange)) return false;
+      }
+      return true;
+    }
+
     document.getElementById('file-input').onchange = e => {
       const file = e.target.files[0];
       if (!file) return;
       file.text().then(txt => {
         try {
           const parsed = JSON.parse(txt);
-          if (parsed.sites && parsed.cells && parsed.delaunay) loadDataset(parsed);
+          if (!isValidDataset(parsed)) {
+            alert('Invalid dataset shape, non-finite coordinates, or out-of-range indices.');
+            return;
+          }
+          loadDataset(parsed);
         } catch {
           alert('Invalid JSON file. Expected output from render_main --json.');
         }
