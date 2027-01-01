@@ -36,9 +36,11 @@ struct View {
     double sy = -1.0;
     double tx = 0.0;
     double ty = 0.0;
+    double ref_x = 0.0;
+    double ref_y = 0.0;
 
     geo::Point2 map(const geo::Point2& p) const {
-        return geo::Point2{sx * p.x + tx, sy * p.y + ty};
+        return geo::Point2{sx * (p.x - ref_x) + tx, sy * (p.y - ref_y) + ty};
     }
 };
 

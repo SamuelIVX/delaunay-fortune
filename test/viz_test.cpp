@@ -196,6 +196,61 @@ void test_aspect_ratio_and_zero_span() {
     check(std::isfinite(zw.sx) && std::isfinite(zw.sy) && std::isfinite(zw.tx) &&
               std::isfinite(zw.ty),
           "zero-width box fit stays finite");
+
+    // Subnormal spans whose required scale overflows remain finite.
+    const std::vector<geo::Point2> tiny_x = {{0.0, 0.0}, {1e-310, 0.0}};
+    const auto tx_res = oracle::triangulate(tiny_x);
+    const std::string tx_svg = viz::render_delaunay(tx_res.tri);
+    check(!contains(tx_svg, "nan") && !contains(tx_svg, "inf"), "tiny x span svg finite");
+
+    const std::vector<geo::Point2> tiny_y = {{0.0, 0.0}, {0.0, 1e-310}};
+    const auto ty_res = oracle::triangulate(tiny_y);
+    const std::string ty_svg = viz::render_delaunay(ty_res.tri);
+    check(!contains(ty_svg, "nan") && !contains(ty_svg, "inf"), "tiny y span svg finite");
+
+    // Narrow translated world box maps both sites inside the padded viewport.
+    const std::vector<geo::Point2> shifted = {{1.0, 0.0}, {std::nextafter(1.0, 2.0), 0.0}};
+    const fortune::clip::Box sbox{shifted[0].x, 0.0, shifted[1].x, 0.0};
+    const viz::View sv = viz::fit(sbox, opts);
+    const geo::Point2 mp0 = sv.map(shifted[0]);
+    const geo::Point2 mp1 = sv.map(shifted[1]);
+    check(mp0.x >= opts.padding - 1e-9 && mp1.x <= opts.width - opts.padding + 1e-9,
+          "narrow translated box stays inside viewport");
+
+    // Small-scale beachline snapshot renders parabolas rather than collapsing to vertical rays.
+    const std::vector<geo::Point2> small_bl = {{0.0, 4e-13}, {4e-13, 4e-13}, {2e-13, 1e-13}};
+    std::vector<fortune::ArcSnapshot> small_snap;
+    double small_y = 0.0;
+    auto sfres =
+        fortune::build(small_bl, [&](double sy, const std::vector<fortune::ArcSnapshot>& bl) {
+            if (small_snap.empty() && bl.size() >= 2) {
+                small_snap = bl;
+                small_y = sy;
+            }
+        });
+    const auto smbox = fortune::clip::bounding_box(small_bl, sfres.diagram);
+    if (smbox.has_value()) {
+        fortune::clip::clip_to_box(small_bl, sfres.diagram, *smbox);
+        viz::RenderOpts sopts;
+        sopts.beachline_y = small_y;
+        sopts.beachline = &small_snap;
+        const std::string ssvg = viz::render_voronoi(sfres.diagram, small_bl, sopts);
+        check(contains(ssvg, "stroke=\"#10b981\"") && !contains(ssvg, "nan"),
+              "small-scale beachline renders finite arcs");
+    }
+
+    // Sweepline below clipped box remains inside viewport bounds.
+    const std::vector<geo::Point2> bsites = {{0.0, 0.0}, {4.0, 0.0}, {2.0, 1.0}};
+    auto bfres = fortune::build(bsites);
+    const auto bbox = fortune::clip::bounding_box(bsites, bfres.diagram);
+    if (bbox.has_value()) {
+        fortune::clip::clip_to_box(bsites, bfres.diagram, *bbox);
+        viz::RenderOpts bopts;
+        bopts.beachline_y = -4.0;
+        const std::string bsvg = viz::render_voronoi(bfres.diagram, bsites, bopts);
+        check(contains(bsvg, "stroke=\"#059669\"") && !contains(bsvg, "y1=\"1100"),
+              "sweepline_y included in viewport bounds");
+    }
 }
 
 // R9: Byte-for-byte determinism across repeated runs.

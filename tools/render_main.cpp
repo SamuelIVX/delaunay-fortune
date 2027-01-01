@@ -4,6 +4,7 @@
  */
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -18,7 +19,25 @@
 
 namespace {
 
+bool validate_cli_path(const std::string& raw, std::string& err) {
+    if (raw.empty() || raw.find('\0') != std::string::npos) {
+        err = "invalid empty or NUL-containing path";
+        return false;
+    }
+    const std::filesystem::path p(raw);
+    for (const auto& part : p) {
+        if (part == "..") {
+            err = "path traversal component '..' is not allowed: " + raw;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool parse_sites_file(const std::string& path, std::vector<geo::Point2>& out, std::string& err) {
+    if (!validate_cli_path(path, err)) {
+        return false;
+    }
     std::ifstream in(path);
     if (!in.is_open()) {
         err = "cannot open input file: " + path;
@@ -106,6 +125,10 @@ int main(int argc, char** argv) {
         svg = viz::render_voronoi(fres.diagram, sites, opts);
     }
 
+    if (!validate_cli_path(output_path, err)) {
+        std::cerr << "error: " << err << "\n";
+        return EXIT_FAILURE;
+    }
     std::ofstream out(output_path, std::ios::binary);
     if (!out.is_open()) {
         std::cerr << "error: cannot open output file: " << output_path << "\n";

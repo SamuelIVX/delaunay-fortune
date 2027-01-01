@@ -14,8 +14,6 @@
 namespace viz {
 namespace {
 
-constexpr double kZeroTol = 1e-12;
-
 fortune::clip::Box default_unit_box() {
     return fortune::clip::Box{0.0, 0.0, 1.0, 1.0};
 }
@@ -33,8 +31,20 @@ class BoxBuilder {
         ymax_ = std::max(ymax_, p.y);
     }
 
-    bool empty() const {
-        return !any_;
+    void include_y(double y) {
+        if (!std::isfinite(y)) {
+            return;
+        }
+        if (!any_) {
+            xmin_ = 0.0;
+            xmax_ = 1.0;
+            ymin_ = y;
+            ymax_ = y;
+            any_ = true;
+            return;
+        }
+        ymin_ = std::min(ymin_, y);
+        ymax_ = std::max(ymax_, y);
     }
 
     fortune::clip::Box box() const {
@@ -50,6 +60,9 @@ class BoxBuilder {
 };
 
 void include_optional_overlays(BoxBuilder& bb, const RenderOpts& opts) {
+    if (opts.beachline_y.has_value()) {
+        bb.include_y(*opts.beachline_y);
+    }
     if (opts.site_events != nullptr) {
         for (const auto& p : *opts.site_events) {
             bb.include(p);
@@ -150,7 +163,7 @@ void draw_beachline_overlay(SvgWriter& svg, const fortune::clip::Box& world, con
         const double fy = arc.focus.y;
         const double dy = fy - ly;
         // Degenerate arc whose focus lies on the sweep line renders as a vertical ray (FM4).
-        if (std::fabs(dy) <= kZeroTol) {
+        if (std::fabs(dy) <= 0.0) {
             const geo::Point2 a = view.map({fx, fy});
             const geo::Point2 b = view.map({fx, std::max(fy, world.ymax)});
             svg.line(a.x, a.y, b.x, b.y, "#10b981", 1.4);
@@ -244,13 +257,16 @@ View fit(const fortune::clip::Box& world, const RenderOpts& opts) {
     } else if (world_h > 0.0) {
         s = avail_h / world_h;
     }
+    if (!std::isfinite(s) || s <= 0.0) {
+        s = 1.0;
+    }
 
-    const double cx = 0.5 * world.xmin + 0.5 * world.xmax;
-    const double cy = 0.5 * world.ymin + 0.5 * world.ymax;
-    const double view_cx = 0.5 * static_cast<double>(opts.width);
-    const double view_cy = 0.5 * static_cast<double>(opts.height);
+    const double ref_x = world.xmin;
+    const double ref_y = world.ymin;
+    const double tx = 0.5 * static_cast<double>(opts.width) - 0.5 * s * world_w;
+    const double ty = 0.5 * static_cast<double>(opts.height) + 0.5 * s * world_h;
 
-    return View{s, -s, view_cx - s * cx, view_cy + s * cy};
+    return View{s, -s, tx, ty, ref_x, ref_y};
 }
 
 std::string render_voronoi(const dcel::Dcel& clipped, const std::vector<geo::Point2>& sites,
