@@ -4,7 +4,6 @@
  */
 #include <cmath>
 #include <cstdlib>
-#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -23,13 +22,6 @@ bool validate_cli_path(const std::string& raw, std::string& err) {
     if (raw.empty() || raw.find('\0') != std::string::npos) {
         err = "invalid empty or NUL-containing path";
         return false;
-    }
-    const std::filesystem::path p(raw);
-    for (const auto& part : p) {
-        if (part == "..") {
-            err = "path traversal component '..' is not allowed: " + raw;
-            return false;
-        }
     }
     return true;
 }

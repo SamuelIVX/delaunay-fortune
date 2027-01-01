@@ -223,20 +223,59 @@ void test_aspect_ratio_and_zero_span() {
     double small_y = 0.0;
     auto sfres =
         fortune::build(small_bl, [&](double sy, const std::vector<fortune::ArcSnapshot>& bl) {
-            if (small_snap.empty() && bl.size() >= 2) {
-                small_snap = bl;
-                small_y = sy;
+            if (!small_snap.empty()) {
+                return;
+            }
+            for (const auto& arc : bl) {
+                const double dy = std::fabs(arc.focus.y - sy);
+                if (dy > 0.0 && dy <= 1e-12) {
+                    small_snap = bl;
+                    small_y = sy;
+                    break;
+                }
             }
         });
-    const auto smbox = fortune::clip::bounding_box(small_bl, sfres.diagram);
-    if (smbox.has_value()) {
+    check(!small_snap.empty(), "captured nondegenerate small-scale arc");
+    const auto smbox = fortune::clip::bounding_box(small_bl, sfres.diagram, 0.10, 1e-13);
+    if (smbox.has_value() && !small_snap.empty()) {
         fortune::clip::clip_to_box(small_bl, sfres.diagram, *smbox);
         viz::RenderOpts sopts;
         sopts.beachline_y = small_y;
         sopts.beachline = &small_snap;
         const std::string ssvg = viz::render_voronoi(sfres.diagram, small_bl, sopts);
-        check(contains(ssvg, "stroke=\"#10b981\"") && !contains(ssvg, "nan"),
-              "small-scale beachline renders finite arcs");
+        // Confirm at least one green arc segment is non-vertical (x1 != x2).
+        bool has_sloped_arc = false;
+        std::size_t pos = 0;
+        while ((pos = ssvg.find("<line x1=\"", pos)) != std::string::npos) {
+            const std::size_t end = ssvg.find("/>", pos);
+            if (end == std::string::npos) {
+                break;
+            }
+            const std::string tag = ssvg.substr(pos, end - pos);
+            pos = end + 2;
+            if (!contains(tag, "stroke=\"#10b981\"")) {
+                continue;
+            }
+            const std::size_t x1s = tag.find("x1=\"") + 4;
+            const std::size_t x1e = tag.find('"', x1s);
+            const std::size_t x2s = tag.find("x2=\"") + 4;
+            const std::size_t x2e = tag.find('"', x2s);
+            if (tag.substr(x1s, x1e - x1s) != tag.substr(x2s, x2e - x2s)) {
+                has_sloped_arc = true;
+                break;
+            }
+        }
+        check(has_sloped_arc && !contains(ssvg, "nan"),
+              "small-scale beachline renders curved arcs");
+    }
+
+    // Empty diagram with beachline_y preserves unit-box fallback height.
+    {
+        dcel::Dcel empty;
+        viz::RenderOpts eopts;
+        eopts.beachline_y = 0.5;
+        const std::string esvg = viz::render_voronoi(empty, {}, eopts);
+        check(contains(esvg, "height=\"960.000\""), "empty diagram keeps unit-box height");
     }
 
     // Sweepline below clipped box remains inside viewport bounds.

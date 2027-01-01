@@ -38,8 +38,8 @@ class BoxBuilder {
         if (!any_) {
             xmin_ = 0.0;
             xmax_ = 1.0;
-            ymin_ = y;
-            ymax_ = y;
+            ymin_ = std::min(0.0, y);
+            ymax_ = std::max(1.0, y);
             any_ = true;
             return;
         }
