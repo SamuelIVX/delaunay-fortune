@@ -1,0 +1,1175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>delaunay-fortune — 3D viewer</title>
+  <style>
+    :root {
+      --bg: #eef0ee;
+      --surface: rgba(255, 255, 255, 0.88);
+      --surface-raised: #f4f6f4;
+      --surface-hover: #e8ece9;
+      --border: rgba(27, 36, 33, 0.10);
+      --border-strong: rgba(27, 36, 33, 0.18);
+      --text: #1b2421;
+      --text-2: #4c5a55;
+      --text-3: #71807b;
+      --accent: #2a7f62;
+      --accent-soft: rgba(42, 127, 98, 0.12);
+      --secondary: #c87a2e;
+      --primary-btn-bg: #2a7f62;
+      --primary-btn-hover: #236b52;
+      --primary-btn-text: #ffffff;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    :root[data-theme="dark"] {
+      --bg: #0d1b2a;
+      --surface: rgba(16, 30, 46, 0.90);
+      --surface-raised: #172a40;
+      --surface-hover: #1f3652;
+      --border: rgba(224, 230, 237, 0.10);
+      --border-strong: rgba(224, 230, 237, 0.20);
+      --text: #e0e6ed;
+      --text-2: #9fb2c7;
+      --text-3: #6f86a0;
+      --accent: #5fb3f6;
+      --accent-soft: rgba(95, 179, 246, 0.15);
+      --secondary: #e8a838;
+      --primary-btn-bg: #5fb3f6;
+      --primary-btn-hover: #7cc4fa;
+      --primary-btn-text: #0b1622;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #canvas { width: 100%; height: 100%; display: block; }
+
+    /* Draggable floating dock container */
+    .dock {
+      position: fixed; top: 20px; left: 20px; z-index: 20;
+      touch-action: none;
+    }
+
+    /* Collapsed floating dot */
+    .dot-btn {
+      width: 40px; height: 40px; border-radius: 999px;
+      background: var(--surface); border: 1px solid var(--border-strong);
+      backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      display: flex; align-items: center; justify-content: center;
+      cursor: grab; color: var(--text);
+      box-shadow: 0 6px 20px rgba(20, 32, 27, 0.14);
+      transition: transform 0.22s var(--ease), opacity 0.2s var(--ease), border-color 0.18s ease;
+    }
+    .dot-btn:hover { border-color: var(--accent); transform: scale(1.06); }
+    .dot-btn:active { cursor: grabbing; transform: scale(0.96); }
+    .dot-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .dot-core {
+      width: 10px; height: 10px; border-radius: 999px;
+      background: var(--accent);
+      transition: transform 0.22s var(--ease);
+    }
+    .dot-btn:hover .dot-core { transform: scale(1.18); }
+
+    /* Expanded instrument panel */
+    .panel {
+      position: absolute; top: 0; left: 0; width: 272px;
+      background: var(--surface); border: 1px solid var(--border);
+      backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+      border-radius: 14px; padding: 16px;
+      box-shadow: 0 12px 32px rgba(20, 32, 27, 0.12);
+      transform-origin: top left;
+      transition: transform 0.28s var(--ease), opacity 0.22s var(--ease);
+    }
+    .dock.anchor-right .panel { left: auto; right: 0; transform-origin: top right; }
+    .dock.anchor-bottom .panel { top: auto; bottom: 0; transform-origin: bottom left; }
+    .dock.anchor-right.anchor-bottom .panel { transform-origin: bottom right; }
+
+    .dock.collapsed .panel {
+      opacity: 0; transform: scale(0.86); pointer-events: none;
+    }
+    .dock:not(.collapsed) .dot-btn {
+      opacity: 0; transform: scale(0.75); pointer-events: none;
+    }
+
+    .head {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 12px; cursor: grab; user-select: none;
+    }
+    .head:active { cursor: grabbing; }
+    .title { display: flex; align-items: center; gap: 8px; }
+    .title-dot { width: 8px; height: 8px; border-radius: 999px; background: var(--accent); flex-shrink: 0; }
+    .title h1 { font-size: 13px; font-weight: 500; letter-spacing: -0.01em; color: var(--text); }
+    .icon-btn {
+      width: 28px; height: 28px; border-radius: 8px;
+      background: transparent; border: 1px solid transparent;
+      color: var(--text-2); cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.14s var(--ease);
+    }
+    .icon-btn:hover { background: var(--surface-raised); color: var(--text); }
+    .icon-btn:active { transform: scale(0.92); }
+    .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+    /* Mode segmented control */
+    .tabs {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px;
+      background: var(--bg); padding: 2px; border-radius: 10px;
+      border: 1px solid var(--border); margin-bottom: 16px;
+    }
+    .tabs button {
+      background: transparent; border: 1px solid transparent;
+      border-radius: 8px; padding: 6px 4px;
+      font-size: 12px; font-weight: 500; color: var(--text-2);
+      cursor: pointer;
+      transition: background 0.18s var(--ease), color 0.18s ease, transform 0.12s var(--ease);
+    }
+    .tabs button:hover { color: var(--text); }
+    .tabs button:active { transform: scale(0.96); }
+    .tabs button.active {
+      background: var(--surface-raised); color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+    .section { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border); }
+    .control { margin-bottom: 12px; }
+    .control:last-child { margin-bottom: 0; }
+    .label-row {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; color: var(--text-2); margin-bottom: 6px;
+    }
+    .label-row label { color: var(--text-2); }
+    .num {
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px; color: var(--text-3);
+    }
+
+    /* Custom quiet range slider */
+    input[type="range"] {
+      -webkit-appearance: none; appearance: none;
+      width: 100%; height: 18px; background: transparent; cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 2px; background: var(--border-strong); border-radius: 999px;
+    }
+    input[type="range"]::-moz-range-track {
+      height: 2px; background: var(--border-strong); border-radius: 999px;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none; appearance: none;
+      width: 12px; height: 12px; margin-top: -5px; border-radius: 999px;
+      background: var(--text); border: 2px solid var(--bg);
+      transition: transform 0.14s var(--ease), background 0.14s ease;
+    }
+    input[type="range"]::-moz-range-thumb {
+      width: 12px; height: 12px; border-radius: 999px;
+      background: var(--text); border: 2px solid var(--bg);
+      transition: transform 0.14s var(--ease), background 0.14s ease;
+    }
+    input[type="range"]:hover::-webkit-slider-thumb,
+    input[type="range"]:active::-webkit-slider-thumb { background: var(--accent); transform: scale(1.2); }
+    input[type="range"]:hover::-moz-range-thumb,
+    input[type="range"]:active::-moz-range-thumb { background: var(--accent); transform: scale(1.2); }
+    input[type="range"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+    .row { display: flex; gap: 6px; align-items: center; }
+    .row > * { flex: 1; }
+
+    .btn, .select {
+      height: 32px; border-radius: 8px; padding: 0 10px;
+      background: var(--surface-raised); color: var(--text);
+      border: 1px solid var(--border); font-size: 12px; font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s var(--ease);
+    }
+    .btn:hover, .select:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+    .btn:active { transform: scale(0.97); }
+    .btn:focus-visible, .select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+    .btn.primary {
+      background: var(--primary-btn-bg); color: var(--primary-btn-text); border-color: transparent;
+    }
+    .btn.primary:hover { background: var(--primary-btn-hover); }
+    .head-actions { display: flex; align-items: center; gap: 2px; }
+    .btn.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--text);
+    }
+    .select { padding-right: 6px; }
+
+    .check {
+      display: flex; align-items: center; gap: 8px;
+      font-size: 12px; color: var(--text-2); margin-top: 8px; cursor: pointer;
+    }
+    .check input { accent-color: var(--accent); cursor: pointer; }
+
+    .note {
+      margin-top: 10px; font-size: 11.5px; line-height: 1.45; color: var(--text-3);
+    }
+    .note strong { color: var(--text); font-weight: 500; }
+
+    .file-label {
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 8px; position: relative;
+      height: 30px; font-size: 11.5px; color: var(--text-2);
+      background: transparent; border: 1px solid var(--border);
+      border-radius: 8px; cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, transform 0.12s var(--ease);
+    }
+    .file-label:hover { border-color: var(--border-strong); color: var(--text); }
+    .file-label:active { transform: scale(0.98); }
+    .file-label:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+    input[type="file"] {
+      position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+      overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+    }
+
+    .mode-pane { animation: paneIn 0.22s var(--ease); }
+    @keyframes paneIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .meta-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border);
+      font-size: 11px; color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .links {
+      display: flex; gap: 10px; margin-top: 8px; font-size: 11.5px;
+    }
+    .links a {
+      color: var(--text-2); text-decoration: none;
+      border-bottom: 1px solid transparent;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+    .links a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+    .links a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+
+    .hint {
+      position: fixed; bottom: 16px; right: 20px;
+      font-size: 11px; color: var(--text-3); pointer-events: none;
+      letter-spacing: 0.01em;
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div class="dock" id="dock">
+    <button class="dot-btn" id="dot-toggle" type="button" aria-label="Open controls" title="Open controls (drag to move)">
+      <span class="dot-core"></span>
+    </button>
+
+    <div class="panel" id="panel" role="region" aria-label="Viewer controls">
+      <div class="head" id="drag-head" title="Drag to move">
+        <div class="title">
+          <span class="title-dot"></span>
+          <h1>delaunay-fortune</h1>
+        </div>
+        <div class="head-actions">
+          <button class="icon-btn" id="btn-theme" type="button" aria-label="Toggle dark theme" title="Switch theme">
+            <svg id="icon-moon" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13.5 9.8A5.5 5.5 0 0 1 6.2 2.5a5.5 5.5 0 1 0 7.3 7.3Z" />
+            </svg>
+            <svg id="icon-sun" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" style="display:none">
+              <circle cx="8" cy="8" r="3" />
+              <line x1="8" y1="1.5" x2="8" y2="3" />
+              <line x1="8" y1="13" x2="8" y2="14.5" />
+              <line x1="1.5" y1="8" x2="3" y2="8" />
+              <line x1="13" y1="8" x2="14.5" y2="8" />
+              <line x1="3.4" y1="3.4" x2="4.5" y2="4.5" />
+              <line x1="11.5" y1="11.5" x2="12.6" y2="12.6" />
+              <line x1="12.6" y1="3.4" x2="11.5" y2="4.5" />
+              <line x1="4.5" y1="11.5" x2="3.4" y2="12.6" />
+            </svg>
+          </button>
+          <button class="icon-btn" id="btn-collapse" type="button" aria-label="Collapse controls" title="Collapse to dot">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <line x1="3.5" y1="8" x2="12.5" y2="8" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="3D mode">
+        <button id="tab-prisms" role="tab" aria-selected="true" class="active">Prisms</button>
+        <button id="tab-paraboloid" role="tab" aria-selected="false">Paraboloid</button>
+        <button id="tab-cones" role="tab" aria-selected="false">Cones</button>
+      </div>
+
+      <!-- Mode-specific controls -->
+      <div id="ctrl-prisms" class="mode-pane">
+        <div class="row control">
+          <button id="btn-area" type="button" class="btn active">Area</button>
+          <button id="btn-dist" type="button" class="btn">Distance</button>
+        </div>
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-height">Height</label>
+            <span class="num" id="val-height">1.00x</span>
+          </div>
+          <input id="rng-height" type="range" min="0.15" max="2.5" step="0.05" value="1.0" />
+        </div>
+        <label class="check"><input id="chk-dual" type="checkbox" checked />Show Delaunay edges</label>
+        <p class="note" id="prism-info">Click a cell to inspect its Delaunay neighbors.</p>
+      </div>
+
+      <div id="ctrl-paraboloid" class="mode-pane" style="display:none">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-lift">Lift</label>
+            <span class="num" id="val-lift">1.00</span>
+          </div>
+          <input id="rng-lift" type="range" min="0" max="1" step="0.01" value="1.0" />
+        </div>
+        <label class="check"><input id="chk-bowl" type="checkbox" checked />Show bowl wireframe</label>
+        <p class="note">Points lifted to (x, y, x² + y²) turn empty circumcircles into lower-hull faces.</p>
+      </div>
+
+      <div id="ctrl-cones" class="mode-pane" style="display:none">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-sweep">Sweep</label>
+            <span class="num" id="val-sweep">0.20</span>
+          </div>
+          <input id="rng-sweep" type="range" min="-1.1" max="1.15" step="0.01" value="0.20" />
+        </div>
+        <div class="row control">
+          <button id="btn-play" type="button" class="btn">Pause</button>
+          <button id="btn-reset-sweep" type="button" class="btn">Reset</button>
+        </div>
+        <label class="check"><input id="chk-plane" type="checkbox" checked />Show sweep plane</label>
+        <p class="note">A 45° plane slices unit-slope site cones to trace the live parabolic beach line.</p>
+      </div>
+
+      <!-- Generator controls -->
+      <div class="section">
+        <div class="control">
+          <div class="label-row">
+            <label for="rng-count">Sites</label>
+            <span class="num" id="val-count">42</span>
+          </div>
+          <input id="rng-count" type="range" min="12" max="100" step="1" value="42" />
+        </div>
+        <div class="row">
+          <select id="sel-pattern" class="select" aria-label="Site pattern">
+            <option value="uniform">Uniform</option>
+            <option value="clustered">Clustered</option>
+            <option value="ring">Ring</option>
+            <option value="grid">Grid</option>
+          </select>
+          <button id="btn-generate" type="button" class="btn primary">Generate new</button>
+        </div>
+        <label class="file-label">
+          Load JSON from render_main
+          <input id="file-input" type="file" accept=".json,application/json" />
+        </label>
+      </div>
+
+      <div class="meta-bar" id="math-meta">42 sites · 74 tris · V−E+F=2</div>
+      <div class="links">
+        <a href="https://github.com/SamuelIVX/delaunay-fortune" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/SamuelIVX/delaunay-fortune/blob/main/reports/5m-report.md" target="_blank" rel="noopener">5M evidence report</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint">Drag to orbit · Scroll to zoom · Right-drag to pan</div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const DEFAULT_DATA = {
+      "box": {"xmin": -269.1816093, "ymin": -108.6603843, "xmax": 127.0126834, "ymax": 655.1906447},
+      "sites": [[-31.333, -2.876], [-38.915, -14.201], [-7.513, 32.348], [-25.32, -25.595], [7.627, -17.865], [14.942, -33.87], [12.818, -15.827], [-19.624, 20.104], [34.893, 28.594], [-5.977, -21.721], [18.726, -12.993], [-12.31, -22.442], [-3.691, -26.879], [23.309, -10.09], [18.936, -14.786], [27.405, 21.567], [30.557, 28.83], [-35.053, -1.933], [2.012, -18.121], [39.797, -6.845], [5.441, 20.748], [-18.172, -34.217], [24.24, 8.98], [19.798, 0.223], [-34.54, -21.613], [-37.176, -15.763], [10.419, 0.559], [-32.793, -37.742], [10.155, 8.802], [-13.043, -38.888], [-37.731, 10.256], [10.774, 1.053], [0.118, 25.741], [-2.998, 25.9], [-9.568, -25.155], [-1.799, -20.774], [-37.972, 16.017], [-19.212, 11.14], [7.047, -27.798], [-11.084, 12.847], [-21.53, 22.736], [-15.022, -5.713]],
+      "cells": [
+        {"site": 0, "poly": [[-31.2417123, 5.293050615], [-34.80249885, -8.753742538], [-33.33415747, -9.736785747], [-25.22342372, -13.41421395], [-24.74152348, -13.28667022], [-22.17741398, 1.455377733], [-28.2823217, 6.734885907]]},
+        {"site": 1, "poly": [[-34.80249885, -8.753742538], [-59.61866689, -0.9415448707], [-205.5273569, 6.122113345], [-269.1816093, 8.108543951], [-269.1816093, -86.64995989], [-61.83836175, -32.72891314], [-45.12495758, -22.86367524], [-33.33415747, -9.736785747]]},
+        {"site": 2, "poly": [[13.18069992, 48.53860377], [63.35843095, 591.5363923], [68.99343693, 655.1906447], [-269.1816093, 655.1906447], [-269.1816093, 483.816866], [-60.46916144, 94.54661615], [-13.72568442, 26.38147701], [-11.83830977, 24.51460389], [-1.123807273, 32.01708199]]},
+        {"site": 3, "poly": [[-25.22342372, -13.41421395], [-25.86143456, -14.1835647], [-32.49842492, -29.55098086], [-26.08042611, -33.49942123], [-18.11724241, -26.8976076], [-20.93849555, -15.25647112], [-24.74152348, -13.28667022]]},
+        {"site": 4, "poly": [[12.69525838, -23.14437525], [6.878307335, -8.327990126], [4.361462143, -7.946583712], [5.03396659, -22.69702307]]},
+        {"site": 5, "poly": [[15.7689323, -24.62613719], [2.042367257, -42.47383663], [13.91029995, -108.6603843], [123.3817892, -108.6603843], [36.0312228, -28.32372091], [17.42950843, -24.43065619]]},
+        {"site": 6, "poly": [[15.69832266, -14.25640588], [12.46236641, -7.510453343], [6.878307335, -8.327990126], [12.69525838, -23.14437525], [15.7689323, -24.62613719], [17.42950843, -24.43065619]]},
+        {"site": 7, "poly": [[-13.72568442, 26.38147701], [-28.30047567, 15.82693593], [-28.1652726, 15.21996114], [-15.94357587, 15.78169018], [-10.87377466, 21.74780597], [-11.83830977, 24.51460389]]},
+        {"site": 8, "poly": [[63.35843095, 591.5363923], [32.45178468, 23.69224731], [43.66030409, 11.74840308], [127.0126834, 23.2825905], [127.0126834, 655.1906447], [68.99343693, 655.1906447]]},
+        {"site": 9, "poly": [[-3.345626027, -23.64036004], [-6.151717078, -11.26037228], [-10.12018296, -13.5026745], [-9.15347441, -21.99388844], [-6.318871276, -24.95808758]]},
+        {"site": 10, "poly": [[22.25105981, -13.48893527], [17.66940182, -6.255818308], [14.87848968, -6.029436814], [12.46236641, -7.510453343], [15.69832266, -14.25640588]]},
+        {"site": 11, "poly": [[-10.12018296, -13.5026745], [-20.93849555, -15.25647112], [-18.11724241, -26.8976076], [-15.36232043, -28.26910252], [-9.15347441, -21.99388844]]},
+        {"site": 12, "poly": [[-3.345626027, -23.64036004], [-6.318871276, -24.95808758], [-8.592298724, -32.70804878], [0.6054385103, -39.87077995], [1.856523101, -25.25255761]]},
+        {"site": 13, "poly": [[30.2732285, -1.964919881], [17.66940182, -6.255818308], [22.25105981, -13.48893527], [34.85038108, -25.22165076]]},
+        {"site": 14, "poly": [[22.25105981, -13.48893527], [15.69832266, -14.25640588], [17.42950843, -24.43065619], [36.0312228, -28.32372091], [34.85038108, -25.22165076]]},
+        {"site": 15, "poly": [[32.45178468, 23.69224731], [16.06327843, 30.80453861], [16.53247091, 18.22170148], [17.08908852, 17.46951552], [42.26383493, 11.13932783], [43.66030409, 11.74840308]]},
+        {"site": 16, "poly": [[63.35843095, 591.5363923], [13.18069992, 48.53860377], [14.48155564, 35.71997409], [16.06327843, 30.80453861], [32.45178468, 23.69224731]]},
+        {"site": 17, "poly": [[-31.2417123, 5.293050615], [-59.61866689, -0.9415448707], [-34.80249885, -8.753742538]]},
+        {"site": 18, "poly": [[4.361462143, -7.946583712], [-1.644055761, -5.243779161], [-5.804887486, -10.95586875], [3.077337118, -23.71506889], [5.03396659, -22.69702307]]},
+        {"site": 19, "poly": [[42.26383493, 11.13932783], [30.98632986, 0.05280989679], [30.2732285, -1.964919881], [34.85038108, -25.22165076], [36.0312228, -28.32372091], [123.3817892, -108.6603843], [127.0126834, -108.6603843], [127.0126834, 23.2825905], [43.66030409, 11.74840308]]},
+        {"site": 20, "poly": [[14.48155564, 35.71997409], [-1.821751005, 18.33914068], [-2.795772014, 16.74368973], [-0.322401057, 11.57061606], [16.53247091, 18.22170148], [16.06327843, 30.80453861]]},
+        {"site": 21, "poly": [[-18.11724241, -26.8976076], [-26.08042611, -33.49942123], [-23.30625505, -45.00613191], [-11.44821337, -31.98538779], [-15.36232043, -28.26910252]]},
+        {"site": 22, "poly": [[42.26383493, 11.13932783], [17.08908852, 17.46951552], [17.22095131, 7.035316638], [30.98632986, 0.05280989679]]},
+        {"site": 23, "poly": [[30.98632986, 0.05280989679], [17.22095131, 7.035316638], [15.71914223, 5.347247521], [15.00975041, -2.365465378], [14.87848968, -6.029436814], [17.66940182, -6.255818308], [30.2732285, -1.964919881]]},
+        {"site": 24, "poly": [[-25.86143456, -14.1835647], [-45.12495758, -22.86367524], [-61.83836175, -32.72891314], [-32.49842492, -29.55098086]]},
+        {"site": 25, "poly": [[-33.33415747, -9.736785747], [-45.12495758, -22.86367524], [-25.86143456, -14.1835647], [-25.22342372, -13.41421395]]},
+        {"site": 26, "poly": [[15.00975041, -2.365465378], [5.421772745, 4.524680517], [-1.707797949, 4.296340512], [-3.306358553, 1.498989546], [-1.644055761, -5.243779161], [4.361462143, -7.946583712], [6.878307335, -8.327990126], [12.46236641, -7.510453343], [14.87848968, -6.029436814]]},
+        {"site": 27, "poly": [[-32.49842492, -29.55098086], [-61.83836175, -32.72891314], [-269.1816093, -86.64995989], [-269.1816093, -108.6603843], [-26.99981319, -108.6603843], [-23.30625505, -45.00613191], [-26.08042611, -33.49942123]]},
+        {"site": 28, "poly": [[16.53247091, 18.22170148], [-0.322401057, 11.57061606], [-1.707797949, 4.296340512], [5.421772745, 4.524680517], [15.71914223, 5.347247521], [17.22095131, 7.035316638], [17.08908852, 17.46951552]]},
+        {"site": 29, "poly": [[-11.44821337, -31.98538779], [-23.30625505, -45.00613191], [-26.99981319, -108.6603843], [13.91029995, -108.6603843], [2.042367257, -42.47383663], [0.6054385103, -39.87077995], [-8.592298724, -32.70804878]]},
+        {"site": 30, "poly": [[-28.60636272, 13.52325197], [-205.5273569, 6.122113345], [-59.61866689, -0.9415448707], [-31.2417123, 5.293050615], [-28.2823217, 6.734885907]]},
+        {"site": 31, "poly": [[15.71914223, 5.347247521], [5.421772745, 4.524680517], [15.00975041, -2.365465378]]},
+        {"site": 32, "poly": [[13.18069992, 48.53860377], [-1.123807273, 32.01708199], [-1.821751005, 18.33914068], [14.48155564, 35.71997409]]},
+        {"site": 33, "poly": [[-1.123807273, 32.01708199], [-11.83830977, 24.51460389], [-10.87377466, 21.74780597], [-2.795772014, 16.74368973], [-1.821751005, 18.33914068]]},
+        {"site": 34, "poly": [[-9.15347441, -21.99388844], [-15.36232043, -28.26910252], [-11.44821337, -31.98538779], [-8.592298724, -32.70804878], [-6.318871276, -24.95808758]]},
+        {"site": 35, "poly": [[3.077337118, -23.71506889], [-5.804887486, -10.95586875], [-6.151717078, -11.26037228], [-3.345626027, -23.64036004], [1.856523101, -25.25255761]]},
+        {"site": 36, "poly": [[-28.30047567, 15.82693593], [-60.46916144, 94.54661615], [-269.1816093, 483.816866], [-269.1816093, 8.108543951], [-205.5273569, 6.122113345], [-28.60636272, 13.52325197], [-28.1652726, 15.21996114]]},
+        {"site": 37, "poly": [[-15.94357587, 15.78169018], [-28.1652726, 15.21996114], [-28.60636272, 13.52325197], [-28.2823217, 6.734885907], [-22.17741398, 1.455377733], [-13.39348258, 3.639242478]]},
+        {"site": 38, "poly": [[12.69525838, -23.14437525], [5.03396659, -22.69702307], [3.077337118, -23.71506889], [1.856523101, -25.25255761], [0.6054385103, -39.87077995], [2.042367257, -42.47383663], [15.7689323, -24.62613719]]},
+        {"site": 39, "poly": [[-10.87377466, 21.74780597], [-15.94357587, 15.78169018], [-13.39348258, 3.639242478], [-3.306358553, 1.498989546], [-1.707797949, 4.296340512], [-0.322401057, 11.57061606], [-2.795772014, 16.74368973]]},
+        {"site": 40, "poly": [[-13.72568442, 26.38147701], [-60.46916144, 94.54661615], [-28.30047567, 15.82693593]]},
+        {"site": 41, "poly": [[-13.39348258, 3.639242478], [-22.17741398, 1.455377733], [-24.74152348, -13.28667022], [-20.93849555, -15.25647112], [-10.12018296, -13.5026745], [-6.151717078, -11.26037228], [-5.804887486, -10.95586875], [-1.644055761, -5.243779161], [-3.306358553, 1.498989546]]}
+      ],
+      "delaunay": [[1, 30, 36], [30, 1, 17], [25, 1, 24], [24, 1, 27], [1, 25, 0], [17, 1, 0], [30, 17, 0], [0, 25, 3], [24, 27, 3], [25, 24, 3], [40, 36, 7], [7, 36, 37], [30, 0, 37], [36, 30, 37], [3, 27, 21], [0, 3, 41], [37, 0, 41], [21, 27, 29], [3, 21, 11], [41, 3, 11], [7, 37, 39], [37, 41, 39], [11, 21, 34], [21, 29, 34], [36, 40, 2], [40, 7, 2], [11, 34, 9], [41, 11, 9], [9, 34, 12], [34, 29, 12], [2, 7, 33], [7, 39, 33], [9, 12, 35], [41, 9, 35], [2, 33, 32], [41, 35, 18], [32, 33, 20], [33, 39, 20], [12, 29, 38], [18, 35, 38], [35, 12, 38], [18, 38, 4], [20, 39, 28], [18, 4, 26], [28, 39, 26], [39, 41, 26], [41, 18, 26], [28, 26, 31], [4, 38, 6], [26, 4, 6], [6, 38, 5], [38, 29, 5], [26, 6, 10], [6, 5, 14], [10, 6, 14], [26, 10, 23], [28, 31, 23], [31, 26, 23], [10, 14, 13], [23, 10, 13], [28, 23, 22], [20, 28, 15], [28, 22, 15], [2, 32, 16], [20, 15, 16], [32, 20, 16], [2, 16, 8], [16, 15, 8], [8, 15, 19], [13, 14, 19], [14, 5, 19], [15, 22, 19], [22, 23, 19], [23, 13, 19]]
+    };
+
+    // --- Lightweight browser-side generator (Bowyer-Watson + half-plane Voronoi cells) ---
+    function generateSites(count, pattern) {
+      const pts = [];
+      const rand = (a, b) => a + Math.random() * (b - a);
+      if (pattern === 'clustered') {
+        const centers = [[-22, -20], [24, -18], [-18, 22], [20, 20]];
+        for (let i = 0; i < count; i++) {
+          const [cx, cy] = centers[i % centers.length];
+          pts.push([cx + rand(-11, 11), cy + rand(-11, 11)]);
+        }
+      } else if (pattern === 'ring') {
+        for (let i = 0; i < count; i++) {
+          const a = (i / count) * Math.PI * 2 + rand(-0.08, 0.08);
+          const r = (i % 3 === 0 ? 18 : 34) + rand(-3, 3);
+          pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+        }
+      } else if (pattern === 'grid') {
+        const side = Math.ceil(Math.sqrt(count));
+        const step = 72 / Math.max(side - 1, 1);
+        for (let y = 0; y < side && pts.length < count; y++) {
+          for (let x = 0; x < side && pts.length < count; x++) {
+            pts.push([-36 + x * step + rand(-step * 0.22, step * 0.22),
+                      -36 + y * step + rand(-step * 0.22, step * 0.22)]);
+          }
+        }
+      } else {
+        for (let i = 0; i < count; i++) pts.push([rand(-38, 38), rand(-38, 38)]);
+      }
+      return pts;
+    }
+
+    function circumcircle(a, b, c) {
+      const ax = a[0], ay = a[1], bx = b[0], by = b[1], cx = c[0], cy = c[1];
+      const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+      if (Math.abs(d) < 1e-12) return null;
+      const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+      const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+      const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+      return { x: ux, y: uy, r2: (ax - ux) ** 2 + (ay - uy) ** 2 };
+    }
+
+    function buildDiagramJS(sites) {
+      const n = sites.length;
+      const superPts = [[-500, -500], [500, -500], [0, 500]];
+      const all = sites.concat(superPts);
+      let tris = [[n, n + 1, n + 2]];
+
+      for (let i = 0; i < n; i++) {
+        const p = all[i];
+        const bad = [];
+        for (const t of tris) {
+          const cc = circumcircle(all[t[0]], all[t[1]], all[t[2]]);
+          if (!cc) continue;
+          if ((p[0] - cc.x) ** 2 + (p[1] - cc.y) ** 2 <= cc.r2) bad.push(t);
+        }
+        const edgeCount = new Map();
+        const addEdge = (u, v) => {
+          const k = u < v ? `${u}:${v}` : `${v}:${u}`;
+          edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+        };
+        for (const t of bad) {
+          addEdge(t[0], t[1]); addEdge(t[1], t[2]); addEdge(t[2], t[0]);
+        }
+        const badSet = new Set(bad);
+        tris = tris.filter(t => !badSet.has(t));
+        for (const [k, cnt] of edgeCount.entries()) {
+          if (cnt !== 1) continue;
+          const [u, v] = k.split(':').map(Number);
+          tris.push([u, v, i]);
+        }
+      }
+      tris = tris.filter(t => t[0] < n && t[1] < n && t[2] < n);
+
+      // Compute exact bounded Voronoi cell polygons by half-plane clipping against neighbors.
+      const bound = 140;
+      const cells = sites.map((s, i) => {
+        let poly = [[-bound, -bound], [bound, -bound], [bound, bound], [-bound, bound]];
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          const q = sites[j];
+          const nx = q[0] - s[0], ny = q[1] - s[1];
+          const mx = (s[0] + q[0]) * 0.5, my = (s[1] + q[1]) * 0.5;
+          const c = nx * mx + ny * my;
+          poly = clipPolyHalfPlane(poly, nx, ny, c);
+          if (poly.length < 3) break;
+        }
+        return { site: i, poly };
+      });
+
+      return { box: { xmin: -bound, ymin: -bound, xmax: bound, ymax: bound }, sites, cells, delaunay: tris };
+    }
+
+    // --- Three.js scene setup ---
+    const canvas = document.getElementById('canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+
+    const THEMES = {
+      light: {
+        bg: 0xeef0ee, gridA: 0xc4cdc7, gridB: 0xdce2de,
+        edge: 0x24332d, edgeOp: 0.72, dot: 0x1b2421,
+        dual: 0x2a7f62, accent: 0x2a7f62, accentEm: 0x0b241b,
+        sel: 0xc87a2e, selEm: 0x2d1a06, dimMix: 0xeef0ee,
+        paraFill: 0x2a7f62, paraEdge: 0x1b2421, paraPt: 0xc87a2e, bowl: 0x9aa6a0,
+        cone: 0x2a7f62, sweep: 0xc87a2e, fillLight: 0xb8cec3,
+      },
+      dark: {
+        bg: 0x0d1b2a, gridA: 0x243b55, gridB: 0x16283d,
+        edge: 0xe0e6ed, edgeOp: 0.58, dot: 0xf8fafc,
+        dual: 0x5fb3f6, accent: 0x5fb3f6, accentEm: 0x0d2840,
+        sel: 0xe8a838, selEm: 0x3b2606, dimMix: 0x0d1b2a,
+        paraFill: 0x5fb3f6, paraEdge: 0xe0e6ed, paraPt: 0xe8a838, bowl: 0x3c5875,
+        cone: 0x5fb3f6, sweep: 0xe8a838, fillLight: 0x5fb3f6,
+      },
+    };
+    let themeName = 'dark';
+    try {
+      if (localStorage.getItem('df-theme') === 'light') themeName = 'light';
+    } catch {}
+    const T = () => THEMES[themeName];
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(T().bg);
+
+    const camera = new THREE.PerspectiveCamera(44, window.innerWidth / window.innerHeight, 0.05, 100);
+    camera.position.set(2.35, 2.25, 2.75);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+    controls.autoRotate = true;
+    controls.autoRotateSpeed = 0.65;
+    controls.addEventListener('start', () => { controls.autoRotate = false; });
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.78));
+    const key = new THREE.DirectionalLight(0xfffdf8, 0.85);
+    key.position.set(4, 7, 3);
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(T().fillLight, 0.45);
+    fill.position.set(-4, 2, -3);
+    scene.add(fill);
+
+    let grid = new THREE.GridHelper(3.0, 12, T().gridA, T().gridB);
+    grid.position.y = -0.002;
+    scene.add(grid);
+
+    const groups = {
+      prisms: new THREE.Group(),
+      paraboloid: new THREE.Group(),
+      cones: new THREE.Group(),
+    };
+    scene.add(groups.prisms, groups.paraboloid, groups.cones);
+
+    let data = DEFAULT_DATA;
+    let normSites = [];
+    let neighbors = [];
+    let prismMeshes = [];
+    let selectedSite = -1;
+    let heightMode = 'area';
+    let heightScale = 1.0;
+    let mode = 'prisms';
+    let playing = true;
+    let sweepPos = 0.2;
+    let popProgress = 1.0;
+    let paraMesh = null, paraEdges = null, paraPts = null, bowlMesh = null;
+    let sweepPlane = null, beachLine = null, coneMeshes = [];
+
+    function polyArea(pts) {
+      let a = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], q = pts[(i + 1) % pts.length];
+        a += p[0] * q[1] - q[0] * p[1];
+      }
+      return Math.abs(a) * 0.5;
+    }
+
+    function clipPolyHalfPlane(poly, nx, ny, c) {
+      const out = [];
+      for (let i = 0; i < poly.length; i++) {
+        const a = poly[i], b = poly[(i + 1) % poly.length];
+        const da = nx * a[0] + ny * a[1] - c;
+        const db = nx * b[0] + ny * b[1] - c;
+        if (da <= 0) out.push(a);
+        if ((da <= 0) !== (db <= 0)) {
+          const t = da / (da - db);
+          out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+        }
+      }
+      return out;
+    }
+
+    function clipPolyBox(poly, b) {
+      let p = poly;
+      p = clipPolyHalfPlane(p, -1, 0, -b);
+      p = clipPolyHalfPlane(p, 1, 0, b);
+      p = clipPolyHalfPlane(p, 0, -1, -b);
+      p = clipPolyHalfPlane(p, 0, 1, b);
+      return p;
+    }
+
+    function clearGroup(g) {
+      while (g.children.length) {
+        const c = g.children[0];
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) {
+          if (Array.isArray(c.material)) c.material.forEach(m => m.dispose());
+          else c.material.dispose();
+        }
+        g.remove(c);
+      }
+    }
+
+    function normalizeData(raw) {
+      let minx = Infinity, maxx = -Infinity, miny = Infinity, maxy = -Infinity;
+      for (const [x, y] of raw.sites) {
+        minx = Math.min(minx, x); maxx = Math.max(maxx, x);
+        miny = Math.min(miny, y); maxy = Math.max(maxy, y);
+      }
+      const cx = (minx + maxx) * 0.5, cy = (miny + maxy) * 0.5;
+      const rawSpan = Math.max(maxx - minx, maxy - miny);
+      const s = rawSpan > 0 ? (2.0 / rawSpan) : 1.0;
+      const map = ([x, y]) => [(x - cx) * s, (y - cy) * s];
+
+      normSites = raw.sites.map(map);
+      neighbors = raw.sites.map(() => new Set());
+      for (const [a, b, c] of raw.delaunay) {
+        neighbors[a].add(b); neighbors[a].add(c);
+        neighbors[b].add(a); neighbors[b].add(c);
+        neighbors[c].add(a); neighbors[c].add(b);
+      }
+      return map;
+    }
+
+    function colorForIndex(i, total) {
+      const t = i / Math.max(total - 1, 1);
+      if (themeName === 'dark') {
+        return new THREE.Color().setHSL(0.58 - t * 0.05, 0.42, 0.28 + t * 0.14);
+      }
+      return new THREE.Color().setHSL(0.41 - t * 0.04, 0.14 + t * 0.08, 0.80 + t * 0.11);
+    }
+
+    function buildPrisms(map) {
+      clearGroup(groups.prisms);
+      prismMeshes = [];
+      const clipBound = 1.22;
+      const rawHeights = data.cells.map(cell => {
+        const poly = clipPolyBox(cell.poly.map(map), clipBound);
+        const area = polyArea(poly);
+        const [sx, sy] = normSites[cell.site];
+        return heightMode === 'area' ? area : Math.hypot(sx, sy);
+      });
+      const maxH = Math.max(...rawHeights, 1e-4);
+
+      data.cells.forEach((cell, idx) => {
+        const poly = clipPolyBox(cell.poly.map(map), clipBound);
+        if (poly.length < 3) return;
+        const shape = new THREE.Shape();
+        poly.forEach(([x, y], i) => (i === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y)));
+        shape.closePath();
+
+        const h = (0.08 + 0.85 * (rawHeights[idx] / maxH)) * heightScale;
+        const geom = new THREE.ExtrudeGeometry(shape, {
+          depth: h, bevelEnabled: true, bevelThickness: 0.01, bevelSize: 0.006, bevelSegments: 1
+        });
+        geom.rotateX(-Math.PI / 2);
+
+        const baseColor = colorForIndex(cell.site, data.sites.length);
+        const mat = new THREE.MeshStandardMaterial({
+          color: baseColor, roughness: 0.62, metalness: 0.02, transparent: true, opacity: 0.96
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.userData = { site: cell.site, baseColor, height: h };
+        groups.prisms.add(mesh);
+        prismMeshes.push(mesh);
+
+        const edges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(geom),
+          new THREE.LineBasicMaterial({ color: T().edge, transparent: true, opacity: T().edgeOp })
+        );
+        groups.prisms.add(edges);
+
+        const [sx, sy] = normSites[cell.site];
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.018, 12, 12),
+          new THREE.MeshBasicMaterial({ color: T().dot })
+        );
+        dot.position.set(sx, h + 0.018, -sy);
+        groups.prisms.add(dot);
+      });
+
+      if (data.cells.length === 0) {
+        const dotGeom = new THREE.SphereGeometry(0.028, 12, 12);
+        const dotMat = new THREE.MeshBasicMaterial({ color: T().dot });
+        for (const [sx, sy] of normSites) {
+          const dot = new THREE.Mesh(dotGeom, dotMat);
+          dot.position.set(sx, 0.028, -sy);
+          groups.prisms.add(dot);
+        }
+      }
+
+      if (document.getElementById('chk-dual').checked) {
+        const pos = [];
+        for (const [a, b, c] of data.delaunay) {
+          for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+            const p = normSites[u], q = normSites[v];
+            pos.push(p[0], 0.012, -p[1], q[0], 0.012, -q[1]);
+          }
+        }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        groups.prisms.add(new THREE.LineSegments(
+          g, new THREE.LineBasicMaterial({ color: T().dual, transparent: true, opacity: 0.62 })
+        ));
+      }
+      applySelection();
+    }
+
+    function applySelection() {
+      const info = document.getElementById('prism-info');
+      for (const m of prismMeshes) {
+        const s = m.userData.site;
+        if (selectedSite === -1) {
+          m.material.color.copy(m.userData.baseColor);
+          m.material.emissive.setHex(0x000000);
+        } else if (s === selectedSite) {
+          m.material.color.setHex(T().sel);
+          m.material.emissive.setHex(T().selEm);
+        } else if (neighbors[selectedSite].has(s)) {
+          m.material.color.setHex(T().accent);
+          m.material.emissive.setHex(T().accentEm);
+        } else {
+          m.material.color.copy(m.userData.baseColor).lerp(new THREE.Color(T().dimMix), 0.48);
+          m.material.emissive.setHex(0x000000);
+        }
+      }
+      info.innerHTML = selectedSite === -1
+        ? 'Click a cell to inspect its Delaunay neighbors.'
+        : `Site <strong>#${selectedSite}</strong> · <strong>${neighbors[selectedSite].size}</strong> neighbors highlighted.`;
+    }
+
+    function buildParaboloid() {
+      clearGroup(groups.paraboloid);
+      const triCount = data.delaunay.length;
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 9), 3));
+      paraMesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({
+        color: T().paraFill, roughness: 0.48, metalness: 0.04,
+        side: THREE.DoubleSide, transparent: true, opacity: 0.58
+      }));
+      groups.paraboloid.add(paraMesh);
+
+      const eg = new THREE.BufferGeometry();
+      eg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(triCount * 18), 3));
+      paraEdges = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: T().paraEdge }));
+      groups.paraboloid.add(paraEdges);
+
+      const pg = new THREE.BufferGeometry();
+      pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(normSites.length * 3), 3));
+      paraPts = new THREE.Points(pg, new THREE.PointsMaterial({ color: T().paraPt, size: 0.068 }));
+      groups.paraboloid.add(paraPts);
+
+      const bowlGeom = new THREE.PlaneGeometry(2.6, 2.6, 26, 26);
+      bowlGeom.rotateX(-Math.PI / 2);
+      const bp = bowlGeom.attributes.position;
+      for (let i = 0; i < bp.count; i++) {
+        const x = bp.getX(i), z = bp.getZ(i);
+        bp.setY(i, 0.45 * (x * x + z * z));
+      }
+      bowlGeom.computeVertexNormals();
+      bowlMesh = new THREE.Mesh(bowlGeom, new THREE.MeshBasicMaterial({
+        color: T().bowl, wireframe: true, transparent: true, opacity: 0.36
+      }));
+      groups.paraboloid.add(bowlMesh);
+      updateParaboloid();
+    }
+
+    function updateParaboloid() {
+      const lift = parseFloat(document.getElementById('rng-lift').value);
+      document.getElementById('val-lift').textContent = lift.toFixed(2);
+      if (bowlMesh) bowlMesh.visible = document.getElementById('chk-bowl').checked;
+      if (!paraMesh) return;
+
+      const liftY = (x, y) => lift * 0.45 * (x * x + y * y);
+      const pos = paraMesh.geometry.attributes.position.array;
+      const epos = paraEdges.geometry.attributes.position.array;
+      data.delaunay.forEach(([a, b, c], idx) => {
+        const pts = [normSites[a], normSites[b], normSites[c]];
+        pts.forEach(([x, y], k) => {
+          const o = idx * 9 + k * 3;
+          pos[o] = x; pos[o + 1] = liftY(x, y); pos[o + 2] = -y;
+        });
+        [[0, 1], [1, 2], [2, 0]].forEach(([u, v], k) => {
+          const o = idx * 18 + k * 6;
+          epos[o] = pts[u][0]; epos[o + 1] = liftY(pts[u][0], pts[u][1]); epos[o + 2] = -pts[u][1];
+          epos[o + 3] = pts[v][0]; epos[o + 4] = liftY(pts[v][0], pts[v][1]); epos[o + 5] = -pts[v][1];
+        });
+      });
+      paraMesh.geometry.attributes.position.needsUpdate = true;
+      paraMesh.geometry.computeVertexNormals();
+      paraEdges.geometry.attributes.position.needsUpdate = true;
+
+      const ppos = paraPts.geometry.attributes.position.array;
+      normSites.forEach(([x, y], i) => {
+        ppos[i * 3] = x; ppos[i * 3 + 1] = liftY(x, y); ppos[i * 3 + 2] = -y;
+      });
+      paraPts.geometry.attributes.position.needsUpdate = true;
+    }
+
+    function buildCones() {
+      clearGroup(groups.cones);
+      coneMeshes = [];
+      // Compact unit-slope (45 deg) cones so individual sites and the beach line stay legible.
+      const h = 0.52;
+      const coneGeom = new THREE.ConeGeometry(h, h, 24, 1, true);
+      coneGeom.rotateX(Math.PI);
+      coneGeom.translate(0, h * 0.5, 0);
+
+      normSites.forEach(([x, y], i) => {
+        const mat = new THREE.MeshStandardMaterial({
+          color: T().cone, transparent: true,
+          opacity: 0.14 + (i % 3) * 0.03, side: THREE.DoubleSide, depthWrite: false
+        });
+        const cone = new THREE.Mesh(coneGeom, mat);
+        cone.position.set(x, 0, -y);
+        cone.userData = { sy: y };
+        groups.cones.add(cone);
+        coneMeshes.push(cone);
+
+        const dot = new THREE.Mesh(
+          new THREE.SphereGeometry(0.022, 12, 12),
+          new THREE.MeshBasicMaterial({ color: T().dot })
+        );
+        dot.position.set(x, 0.02, -y);
+        groups.cones.add(dot);
+      });
+
+      const spGeom = new THREE.PlaneGeometry(2.6, 1.3);
+      // Tilt 45 degrees so worldY = -worldZ - sweepPos matches the unit-slope cones.
+      spGeom.rotateX(-Math.PI / 4);
+      sweepPlane = new THREE.Mesh(spGeom, new THREE.MeshBasicMaterial({
+        color: T().sweep, transparent: true, opacity: 0.16,
+        side: THREE.DoubleSide, depthWrite: false
+      }));
+      sweepPlane.position.y = 0.0;
+      groups.cones.add(sweepPlane);
+
+      beachLine = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: T().sweep })
+      );
+      groups.cones.add(beachLine);
+      updateCones();
+    }
+
+    function updateCones() {
+      document.getElementById('val-sweep').textContent = sweepPos.toFixed(2);
+      document.getElementById('rng-sweep').value = sweepPos.toFixed(2);
+      if (sweepPlane) {
+        sweepPlane.visible = document.getElementById('chk-plane').checked;
+        sweepPlane.position.z = -sweepPos;
+      }
+      coneMeshes.forEach(c => { c.visible = c.userData.sy >= sweepPos - 0.02; });
+      if (!beachLine) return;
+      const samples = 140;
+      const pts = [];
+      for (let i = 0; i <= samples; i++) {
+        const x = -1.25 + (2.5 * i) / samples;
+        let bestY = Infinity;
+        for (const [fx, fy] of normSites) {
+          if (fy <= sweepPos + 1e-4) continue;
+          const dy = fy - sweepPos;
+          const dx = x - fx;
+          const y = sweepPos + 0.5 * dy + (dx * dx) / (2.0 * dy);
+          if (y < bestY) bestY = y;
+        }
+        if (Number.isFinite(bestY) && bestY < 1.3) pts.push(new THREE.Vector3(x, 0.02, -bestY));
+      }
+      beachLine.geometry.dispose();
+      beachLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+    }
+
+    function updateMathMeta(raw) {
+      const el = document.getElementById('math-meta');
+      if (!el) return;
+      const v = raw.sites.length;
+      const f = raw.delaunay.length;
+      const edgeSet = new Set();
+      for (const [a, b, c] of raw.delaunay) {
+        [[a, b], [b, c], [c, a]].forEach(([u, w]) => {
+          edgeSet.add(u < w ? `${u}:${w}` : `${w}:${u}`);
+        });
+      }
+      const e = edgeSet.size;
+      const label = f > 0 ? `V−E+F=${v - e + f + 1}` : 'degenerate';
+      el.textContent = `${v} sites · ${f} tris · ${label}`;
+    }
+
+    function loadDataset(raw, animate = false) {
+      data = raw;
+      selectedSite = -1;
+      const map = normalizeData(raw);
+      buildPrisms(map);
+      buildParaboloid();
+      buildCones();
+      updateMathMeta(raw);
+      if (animate) popProgress = 0.0;
+    }
+
+    function setMode(next) {
+      mode = next;
+      groups.prisms.visible = next === 'prisms';
+      groups.paraboloid.visible = next === 'paraboloid';
+      groups.cones.visible = next === 'cones';
+      ['prisms', 'paraboloid', 'cones'].forEach(k => {
+        const el = document.getElementById(`ctrl-${k}`);
+        el.style.display = k === next ? 'block' : 'none';
+        const tab = document.getElementById(`tab-${k}`);
+        tab.classList.toggle('active', k === next);
+        tab.setAttribute('aria-selected', k === next ? 'true' : 'false');
+      });
+    }
+
+    function isFinitePoint(p) {
+      return Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
+    }
+    function isValidDataset(d) {
+      if (!d || !Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) return false;
+      if (d.sites.length === 0 || !d.sites.every(isFinitePoint)) return false;
+      const n = d.sites.length;
+      const ok = i => Number.isInteger(i) && i >= 0 && i < n;
+      for (const c of d.cells) {
+        if (!c || !ok(c.site) || !Array.isArray(c.poly) || !c.poly.every(isFinitePoint)) return false;
+      }
+      for (const t of d.delaunay) {
+        if (!Array.isArray(t) || t.length !== 3 || !t.every(ok)) return false;
+      }
+      return true;
+    }
+
+    // --- Collapsible, draggable floating dock ---
+    const dock = document.getElementById('dock');
+    const dotBtn = document.getElementById('dot-toggle');
+    const dragHead = document.getElementById('drag-head');
+    let dockX = 20, dockY = 20;
+
+    function clampDock() {
+      dockX = Math.max(12, Math.min(window.innerWidth - 52, dockX));
+      dockY = Math.max(12, Math.min(window.innerHeight - 52, dockY));
+      dock.style.left = `${dockX}px`;
+      dock.style.top = `${dockY}px`;
+      dock.classList.toggle('anchor-right', dockX > window.innerWidth - 300);
+      dock.classList.toggle('anchor-bottom', dockY > window.innerHeight - 440);
+    }
+    clampDock();
+
+    function makeDraggable(handle, isClickToggle) {
+      let dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+      handle.addEventListener('pointerdown', e => {
+        if (e.target.closest('button') && handle !== dotBtn) return;
+        dragging = true; moved = false;
+        sx = e.clientX; sy = e.clientY; ox = dockX; oy = dockY;
+        handle.setPointerCapture(e.pointerId);
+      });
+      handle.addEventListener('pointermove', e => {
+        if (!dragging) return;
+        const dx = e.clientX - sx, dy = e.clientY - sy;
+        if (Math.hypot(dx, dy) > 4) moved = true;
+        if (moved) { dockX = ox + dx; dockY = oy + dy; clampDock(); }
+      });
+      const finish = e => {
+        if (!dragging) return;
+        dragging = false;
+        try { handle.releasePointerCapture(e.pointerId); } catch {}
+        if (isClickToggle && !moved) dock.classList.remove('collapsed');
+      };
+      handle.addEventListener('pointerup', finish);
+      handle.addEventListener('pointercancel', finish);
+    }
+    makeDraggable(dotBtn, true);
+    makeDraggable(dragHead, false);
+    dotBtn.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); dock.classList.remove('collapsed'); }
+    });
+    document.getElementById('btn-collapse').onclick = () => {
+      clampDock();
+      dock.classList.add('collapsed');
+    };
+
+    // --- Wire controls ---
+    document.getElementById('tab-prisms').onclick = () => setMode('prisms');
+    document.getElementById('tab-paraboloid').onclick = () => setMode('paraboloid');
+    document.getElementById('tab-cones').onclick = () => setMode('cones');
+
+    document.getElementById('btn-area').onclick = () => {
+      heightMode = 'area';
+      document.getElementById('btn-area').classList.add('active');
+      document.getElementById('btn-dist').classList.remove('active');
+      loadDataset(data);
+    };
+    document.getElementById('btn-dist').onclick = () => {
+      heightMode = 'dist';
+      document.getElementById('btn-dist').classList.add('active');
+      document.getElementById('btn-area').classList.remove('active');
+      loadDataset(data);
+    };
+    document.getElementById('rng-height').oninput = e => {
+      heightScale = parseFloat(e.target.value);
+      document.getElementById('val-height').textContent = `${heightScale.toFixed(2)}x`;
+      loadDataset(data);
+    };
+    document.getElementById('chk-dual').onchange = () => loadDataset(data);
+    document.getElementById('rng-lift').oninput = updateParaboloid;
+    document.getElementById('chk-bowl').onchange = updateParaboloid;
+    document.getElementById('rng-sweep').oninput = e => {
+      sweepPos = parseFloat(e.target.value);
+      playing = false;
+      document.getElementById('btn-play').textContent = 'Play';
+      updateCones();
+    };
+    document.getElementById('chk-plane').onchange = updateCones;
+    document.getElementById('btn-play').onclick = () => {
+      playing = !playing;
+      document.getElementById('btn-play').textContent = playing ? 'Pause' : 'Play';
+    };
+    document.getElementById('btn-reset-sweep').onclick = () => { sweepPos = 1.1; updateCones(); };
+
+    const rngCount = document.getElementById('rng-count');
+    rngCount.oninput = () => { document.getElementById('val-count').textContent = rngCount.value; };
+    document.getElementById('btn-generate').onclick = () => {
+      const count = parseInt(rngCount.value, 10);
+      const pattern = document.getElementById('sel-pattern').value;
+      const fresh = buildDiagramJS(generateSites(count, pattern));
+      loadDataset(fresh, true);
+    };
+
+    document.getElementById('file-input').onchange = e => {
+      const file = e.target.files[0];
+      if (!file) return;
+      file.text().then(txt => {
+        try {
+          const parsed = JSON.parse(txt);
+          if (!isValidDataset(parsed)) {
+            alert('Invalid dataset shape, non-finite coordinates, or out-of-range indices.');
+            return;
+          }
+          loadDataset(parsed, true);
+        } catch {
+          alert('Invalid JSON file. Expected output from render_main --json.');
+        }
+      });
+    };
+
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let downPos = { x: 0, y: 0 };
+    canvas.addEventListener('pointerdown', e => { downPos = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener('pointerup', e => {
+      if (mode !== 'prisms' || Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 5) return;
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(prismMeshes);
+      selectedSite = hits.length ? hits[0].object.userData.site : -1;
+      applySelection();
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      clampDock();
+    });
+
+    function applyTheme(next) {
+      themeName = next;
+      document.documentElement.setAttribute('data-theme', next);
+      document.getElementById('icon-moon').style.display = next === 'light' ? 'block' : 'none';
+      document.getElementById('icon-sun').style.display = next === 'dark' ? 'block' : 'none';
+      document.getElementById('btn-theme').setAttribute(
+        'aria-label',
+        next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+      );
+      try { localStorage.setItem('df-theme', next); } catch {}
+      scene.background.setHex(T().bg);
+      fill.color.setHex(T().fillLight);
+      scene.remove(grid);
+      grid.geometry.dispose();
+      grid.material.dispose();
+      grid = new THREE.GridHelper(3.0, 12, T().gridA, T().gridB);
+      grid.position.y = -0.002;
+      scene.add(grid);
+      const keepSel = selectedSite;
+      loadDataset(data, false);
+      selectedSite = keepSel;
+      applySelection();
+    }
+
+    document.getElementById('btn-theme').onclick = () => {
+      applyTheme(themeName === 'light' ? 'dark' : 'light');
+    };
+
+    loadDataset(DEFAULT_DATA, true);
+    applyTheme(themeName);
+    setMode('prisms');
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (popProgress < 1.0) {
+        popProgress = Math.min(1.0, popProgress + 0.045);
+        const eased = 1 - Math.pow(1 - popProgress, 3);
+        const sy = 0.2 + 0.8 * eased;
+        groups.prisms.scale.set(1, sy, 1);
+      }
+      if (mode === 'cones' && playing) {
+        sweepPos -= 0.0045;
+        if (sweepPos < -1.1) sweepPos = 1.15;
+        updateCones();
+      }
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>

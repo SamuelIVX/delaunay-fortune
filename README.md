@@ -51,14 +51,16 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-### 2. Render a Voronoi + Delaunay SVG
+### 2. Render a Voronoi + Delaunay SVG (or export JSON for 3D)
 
 ```bash
 printf "0 0\n4 0\n2 4\n2 1\n" > sites.txt
 ./build/render_main sites.txt diagram.svg --overlay
+./build/render_main sites.txt diagram.json --json
 ```
 
 Input files take one `x y` coordinate pair per line (`#` comments and blank lines are ignored).
+Open [docs/viewer.html](docs/viewer.html) in a browser to explore the built-in 42-site demo (or load any exported `diagram.json`) across 3 interactive 3D modes: **Extruded Voronoi Prisms**, **Paraboloid Lifting**, and **3D Beach-Line Cones**.
 
 ### 3. Run the evidence report
 

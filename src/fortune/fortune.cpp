@@ -441,19 +441,21 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
             continue;
         }
 
-        const geo::Sign o = geo::orient2d(sites[static_cast<std::size_t>(s1)],
-                                          sites[static_cast<std::size_t>(s3)],
-                                          sites[static_cast<std::size_t>(s2)]);
+        const auto& p1 = sites[static_cast<std::size_t>(s1)];
+        const auto& p2 = sites[static_cast<std::size_t>(s2)];
+        const auto& p3 = sites[static_cast<std::size_t>(s3)];
+        const auto& p4 = sites[static_cast<std::size_t>(s4)];
+        const geo::Sign o = geo::orient2d(p1, p3, p2);
         if (o == geo::Sign::Zero) {
             continue;
         }
+        geo::Sign inc = geo::Sign::Zero;
         if (o == geo::Sign::Negative) {
             std::swap(s1, s2);
+            inc = geo::incircle(p2, p3, p1, p4);
+        } else {
+            inc = geo::incircle(p1, p3, p2, p4);
         }
-        const geo::Sign inc = geo::incircle(sites[static_cast<std::size_t>(s1)],
-                                            sites[static_cast<std::size_t>(s3)],
-                                            sites[static_cast<std::size_t>(s2)],
-                                            sites[static_cast<std::size_t>(s4)]);
         if (inc != geo::Sign::Positive) {
             continue;
         }
