@@ -163,20 +163,27 @@ void draw_beachline_overlay(SvgWriter& svg, const fortune::clip::Box& world, con
             continue;
         }
 
-        std::vector<geo::Point2> pts;
-        pts.reserve(static_cast<std::size_t>(kSamples + 1));
+        std::optional<geo::Point2> prev;
         for (int i = 0; i <= kSamples; ++i) {
             const double t = static_cast<double>(i) / static_cast<double>(kSamples);
             const double x = x_lo + t * (x_hi - x_lo);
             const double dx = x - fx;
-            const double y = (dx * dx + fy * fy - ly * ly) / (2.0 * dy);
+            const double y = ly + 0.5 * dy + (dx * dx) / (2.0 * dy);
             if (!std::isfinite(y)) {
+                prev.reset();
                 continue;
             }
-            const double clamped_y = std::max(world.ymin, std::min(world.ymax, y));
-            pts.push_back(view.map({x, clamped_y}));
+            const geo::Point2 cur{x, y};
+            if (prev.has_value()) {
+                const auto clipped = fortune::clip::clip_segment(*prev, cur, world);
+                if (clipped.has_value()) {
+                    const geo::Point2 a = view.map(clipped->first);
+                    const geo::Point2 b = view.map(clipped->second);
+                    svg.line(a.x, a.y, b.x, b.y, "#10b981", 1.4);
+                }
+            }
+            prev = cur;
         }
-        svg.polyline(pts, "#10b981", 1.4);
     }
 }
 
@@ -238,8 +245,8 @@ View fit(const fortune::clip::Box& world, const RenderOpts& opts) {
         s = avail_h / world_h;
     }
 
-    const double cx = 0.5 * (world.xmin + world.xmax);
-    const double cy = 0.5 * (world.ymin + world.ymax);
+    const double cx = 0.5 * world.xmin + 0.5 * world.xmax;
+    const double cy = 0.5 * world.ymin + 0.5 * world.ymax;
     const double view_cx = 0.5 * static_cast<double>(opts.width);
     const double view_cy = 0.5 * static_cast<double>(opts.height);
 

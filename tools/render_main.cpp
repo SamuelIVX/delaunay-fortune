@@ -43,6 +43,10 @@ bool parse_sites_file(const std::string& path, std::vector<geo::Point2>& out, st
         }
         out.push_back(geo::Point2{x, y});
     }
+    if (in.bad()) {
+        err = "read error while parsing input file: " + path;
+        return false;
+    }
     return true;
 }
 
@@ -108,6 +112,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     out << svg;
+    out.close();
     if (!out.good()) {
         std::cerr << "error: failed writing output file: " << output_path << "\n";
         return EXIT_FAILURE;
