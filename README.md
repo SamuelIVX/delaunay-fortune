@@ -2,6 +2,20 @@
 
 A from-scratch **C++17** implementation of **Fortune's `O(n log n)` sweepline algorithm** for 2D Voronoi diagrams and their dual Delaunay triangulations — built with zero external geometry libraries.
 
+**Live 3D Demo:** [samuelivx.github.io/delaunay-fortune](https://samuelivx.github.io/delaunay-fortune/) · **Evidence Report:** [reports/5m-report.md](reports/5m-report.md) (5,000,000 fuzz runs, 0 mismatches) · **Latest Release:** [v1.0.0](https://github.com/SamuelIVX/delaunay-fortune/releases/tag/v1.0.0)
+
+---
+
+## Results (`v1.0.0`)
+
+| Check | Result |
+|---|---|
+| Differential fuzzing (5 generators, seed `20270808`) | **5,000,000** `Status::Ok` runs · **0** overflows · **0** mismatches |
+| Degeneracy survival matrix | **10 / 10** categories pass |
+| Fortune growth fit (`n ≥ 1,000`) | Slope **0.93–0.97** (`consistent` with `O(n log n)`) |
+| Oracle growth fit (clustered, `n ≥ 1,000`) | Slope **1.90** (`consistent` with `O(n²)`) |
+| Robust vs `fast_only` cancellation demo | `fast_wrong: true` · `robust_ok: true` |
+
 ---
 
 ## The Problem & Approach
@@ -60,7 +74,7 @@ printf "0 0\n4 0\n2 4\n2 1\n" > sites.txt
 ```
 
 Input files take one `x y` coordinate pair per line (`#` comments and blank lines are ignored).
-Open [docs/viewer.html](docs/viewer.html) in a browser to explore the built-in 42-site demo (or load any exported `diagram.json`) across 3 interactive 3D modes: **Extruded Voronoi Prisms**, **Paraboloid Lifting**, and **3D Beach-Line Cones**.
+Open the live **[3D viewer](https://samuelivx.github.io/delaunay-fortune/)** (or [docs/viewer.html](docs/viewer.html) locally) to explore **Extruded Voronoi Prisms**, **Paraboloid Lifting**, and **3D Beach-Line Cones** — with a browser-side **Generate new** control, JSON loader, Blueprint Studio (dark) / Alabaster & Sage (light) theme toggle, and a collapsible draggable control dot.
 
 ### 3. Run the evidence report
 
