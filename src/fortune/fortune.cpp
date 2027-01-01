@@ -356,6 +356,122 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
     }
 }
 
+// Repair rare 1-ULP y_bot tie-break inversions on near-cocircular perturbed inputs:
+// when a short active Voronoi edge separates two triangles whose exact geo::incircle test is
+// strictly positive, flip it to the Delaunay diagonal by welding its endpoints and emitting a
+// zero-length canonical dual marker.
+void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites,
+                            const std::vector<dcel::FaceId>& site_faces) {
+    const auto& verts = diagram.vertices();
+    const auto& hedges = diagram.half_edges();
+    const auto& faces = diagram.faces();
+    const dcel::HalfEdgeId n_he = static_cast<dcel::HalfEdgeId>(hedges.size());
+
+    std::vector<dcel::HalfEdgeId> worklist;
+    for (dcel::HalfEdgeId h = 0; h < n_he; ++h) {
+        if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::HalfEdgeId t = diagram.twin(h);
+        if (t < 0 || h > t) {
+            continue;
+        }
+        const dcel::VertexId u = diagram.origin(h);
+        const dcel::VertexId v = diagram.target(h);
+        if (u < 0 || v < 0 || u == v) {
+            continue;
+        }
+        const auto& pu = verts[static_cast<std::size_t>(u)].pos;
+        const auto& pv = verts[static_cast<std::size_t>(v)].pos;
+        const double scale =
+            1.0 + std::max({std::fabs(pu.x), std::fabs(pu.y), std::fabs(pv.x), std::fabs(pv.y)});
+        if (std::hypot(pu.x - pv.x, pu.y - pv.y) <= 1e-10 * scale) {
+            worklist.push_back(h);
+        }
+    }
+    if (worklist.empty()) {
+        return;
+    }
+
+    auto collect_other_site = [&](dcel::VertexId vid, int s1, int s2) -> int {
+        for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
+             ++h) {
+            if (!diagram.is_active(h) || diagram.origin(h) != vid) {
+                continue;
+            }
+            const dcel::FaceId f = diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
+            if (f < 0 || f >= static_cast<dcel::FaceId>(faces.size())) {
+                continue;
+            }
+            const int si = faces[static_cast<std::size_t>(f)].site_index;
+            if (si >= 0 && si != s1 && si != s2) {
+                return si;
+            }
+        }
+        return -1;
+    };
+
+    int flips = 0;
+    const int max_flips = static_cast<int>(worklist.size()) * 8 + 16;
+    for (std::size_t wi = 0; wi < worklist.size() && flips < max_flips; ++wi) {
+        const dcel::HalfEdgeId h = worklist[wi];
+        if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::HalfEdgeId t = diagram.twin(h);
+        const dcel::VertexId u = diagram.origin(h);
+        const dcel::VertexId v = diagram.target(h);
+        if (u < 0 || v < 0 || u == v) {
+            continue;
+        }
+        const dcel::FaceId f1 = diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
+        const dcel::FaceId f2 = diagram.half_edges()[static_cast<std::size_t>(t)].incident_face;
+        if (f1 < 0 || f2 < 0) {
+            continue;
+        }
+        int s1 = faces[static_cast<std::size_t>(f1)].site_index;
+        int s2 = faces[static_cast<std::size_t>(f2)].site_index;
+        if (s1 < 0 || s2 < 0 || s1 == s2) {
+            continue;
+        }
+
+        const int s3 = collect_other_site(u, s1, s2);
+        const int s4 = collect_other_site(v, s1, s2);
+        if (s3 < 0 || s4 < 0 || s3 == s4) {
+            continue;
+        }
+
+        const geo::Sign o = geo::orient2d(sites[static_cast<std::size_t>(s1)],
+                                          sites[static_cast<std::size_t>(s3)],
+                                          sites[static_cast<std::size_t>(s2)]);
+        if (o == geo::Sign::Zero) {
+            continue;
+        }
+        if (o == geo::Sign::Negative) {
+            std::swap(s1, s2);
+        }
+        const geo::Sign inc = geo::incircle(sites[static_cast<std::size_t>(s1)],
+                                            sites[static_cast<std::size_t>(s3)],
+                                            sites[static_cast<std::size_t>(s2)],
+                                            sites[static_cast<std::size_t>(s4)]);
+        if (inc != geo::Sign::Positive) {
+            continue;
+        }
+
+        // Flip non-Delaunay edge (s1, s2) -> canonical zero-length marker (s3, s4) at u.
+        diagram.remove_edge(h);
+        for (dcel::HalfEdgeId k = 0; k < static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
+             ++k) {
+            if (diagram.is_active(k) && diagram.origin(k) == v) {
+                diagram.set_origin(k, u);
+            }
+        }
+        diagram.make_edge(u, u, site_faces[static_cast<std::size_t>(s3)],
+                          site_faces[static_cast<std::size_t>(s4)]);
+        ++flips;
+    }
+}
+
 // Link consecutive active half-edges per face directly by matching finite vertex IDs.
 // Beach-line ordering already ensures every finite edge and ray has exact CCW orientation.
 void link_face_cycles(dcel::Dcel& diagram) {
@@ -617,6 +733,9 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
 
     // 7. Emit zero-length canonical dual edges for cocircular polygons (Spec 05 R3).
     reconcile_cocircular_diagonals(res.diagram, unique, site_faces);
+
+    // 7b. Repair rare 1-ULP y_bot tie-break inversions on near-cocircular perturbed inputs.
+    repair_near_tied_edges(res.diagram, unique, site_faces);
 
     // 8. Link consecutive incident half-edges around each face by matching vertex IDs.
     link_face_cycles(res.diagram);
