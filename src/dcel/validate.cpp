@@ -21,6 +21,8 @@ Report check(const Dcel& dcel) {
     const HalfEdgeId n_he = static_cast<HalfEdgeId>(hedges.size());
     bool has_rays = false;
     int active_edges = 0;
+    int euler_edges = 0;
+    std::vector<bool> vertex_used(verts.size(), false);
 
     // (a) Twin-of-twin identity, active symmetry, and (b) origin/target consistency.
     for (HalfEdgeId h = 0; h < n_he; ++h) {
@@ -54,8 +56,15 @@ Report check(const Dcel& dcel) {
         if (he.is_ray) {
             has_rays = true;
         }
+        const VertexId orig = he.origin;
+        if (orig >= 0 && orig < static_cast<VertexId>(verts.size())) {
+            vertex_used[static_cast<std::size_t>(orig)] = true;
+        }
         if (h < t) {
             ++active_edges;
+            if (orig != hedges[t].origin) {
+                ++euler_edges;
+            }
         }
     }
 
@@ -121,17 +130,24 @@ Report check(const Dcel& dcel) {
         }
     }
 
-    rep.v = static_cast<int>(verts.size());
+    int active_verts = 0;
+    for (bool used : vertex_used) {
+        if (used) {
+            ++active_verts;
+        }
+    }
+    rep.v = active_verts;
     rep.e = active_edges;
     rep.f = bounded_faces;
 
     // (d) Euler's formula V - E + F = 2 over bounded diagrams (+1 for outer face).
-    if (!has_rays && rep.v > 0 && rep.e > 0) {
+    // Zero-length self-loop dual markers (origin == target) do not split faces geometrically.
+    if (!has_rays && rep.v > 0 && euler_edges > 0) {
         const int f_with_outer = rep.f + 1;
-        if (rep.v - rep.e + f_with_outer != 2) {
+        if (rep.v - euler_edges + f_with_outer != 2) {
             rep.ok = false;
             rep.first_violation = "Euler violation: V=" + std::to_string(rep.v) +
-                                  " E=" + std::to_string(rep.e) +
+                                  " E=" + std::to_string(euler_edges) +
                                   " F(with outer)=" + std::to_string(f_with_outer);
             return rep;
         }

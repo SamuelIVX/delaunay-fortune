@@ -76,7 +76,7 @@ bool line_box_slab(const geo::Point2& origin, const geo::Point2& dir, const Box&
         }
         double t1 = (lo - o) / d;
         double t2 = (hi - o) / d;
-        if (!std::isfinite(t1) || !std::isfinite(t2)) {
+        if (std::isnan(t1) || std::isnan(t2)) {
             return false;
         }
         if (t1 > t2) {
@@ -93,7 +93,7 @@ bool line_box_slab(const geo::Point2& origin, const geo::Point2& dir, const Box&
     if (!clip_axis(origin.y, dir.y, box.ymin, box.ymax)) {
         return false;
     }
-    return std::isfinite(tmin) && std::isfinite(tmax);
+    return !std::isnan(tmin) && !std::isnan(tmax) && tmin <= tmax;
 }
 
 bool clip_test(double p, double q, double& t0, double& t1) {
@@ -101,7 +101,7 @@ bool clip_test(double p, double q, double& t0, double& t1) {
         return q >= 0.0;
     }
     const double r = q / p;
-    if (!std::isfinite(r)) {
+    if (std::isnan(r)) {
         return false;
     }
     if (p < 0.0) {
@@ -124,17 +124,15 @@ bool clip_test(double p, double q, double& t0, double& t1) {
 
 dcel::FaceId nearest_site_face(const geo::Point2& p, const std::vector<geo::Point2>& sites,
                                const std::vector<dcel::FaceId>& site_to_face) {
-    double best_d2 = std::numeric_limits<double>::infinity();
+    double best_d = std::numeric_limits<double>::infinity();
     dcel::FaceId best_face = -1;
     for (std::size_t i = 0; i < sites.size(); ++i) {
         if (site_to_face[i] == -1) {
             continue;
         }
-        const double dx = p.x - sites[i].x;
-        const double dy = p.y - sites[i].y;
-        const double d2 = dx * dx + dy * dy;
-        if (d2 < best_d2) {
-            best_d2 = d2;
+        const double d = std::hypot(p.x - sites[i].x, p.y - sites[i].y);
+        if (d < best_d) {
+            best_d = d;
             best_face = site_to_face[i];
         }
     }
@@ -292,12 +290,20 @@ std::optional<Box> bounding_box(const std::vector<geo::Point2>& sites, const dce
         return std::nullopt;
     }
 
-    const double bxmin = xmin - margin;
-    const double bxmax = xmax + margin;
-    const double bymin = ymin - margin;
-    const double bymax = ymax + margin;
+    double bxmin = xmin - margin;
+    double bxmax = xmax + margin;
+    double bymin = ymin - margin;
+    double bymax = ymax + margin;
+    if (!(bxmin < bxmax)) {
+        bxmin = std::nextafter(bxmin, -std::numeric_limits<double>::infinity());
+        bxmax = std::nextafter(bxmax, std::numeric_limits<double>::infinity());
+    }
+    if (!(bymin < bymax)) {
+        bymin = std::nextafter(bymin, -std::numeric_limits<double>::infinity());
+        bymax = std::nextafter(bymax, std::numeric_limits<double>::infinity());
+    }
     if (!std::isfinite(bxmin) || !std::isfinite(bxmax) || !std::isfinite(bymin) ||
-        !std::isfinite(bymax)) {
+        !std::isfinite(bymax) || !(bxmin < bxmax) || !(bymin < bymax)) {
         return std::nullopt;
     }
 
@@ -353,7 +359,8 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
 
     const double w = box.xmax - box.xmin;
     const double h = box.ymax - box.ymin;
-    const double tol = 1e-12 * std::max({1.0, std::fabs(w), std::fabs(h)});
+    const double min_dim = std::min(std::fabs(w), std::fabs(h));
+    const double tol = 1e-12 * min_dim;
 
     // Single-site whole-box cell (Spec 06 R9).
     if (faces.size() == 1) {
@@ -523,8 +530,11 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
                       boundary_param(diagram.vertices()[static_cast<std::size_t>(a)].pos, box);
                   const double pb =
                       boundary_param(diagram.vertices()[static_cast<std::size_t>(b)].pos, box);
-                  if (std::fabs(pa - pb) > tol) {
-                      return pa < pb;
+                  if (pa < pb) {
+                      return true;
+                  }
+                  if (pb < pa) {
+                      return false;
                   }
                   return a < b;
               });

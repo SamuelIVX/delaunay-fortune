@@ -221,6 +221,79 @@ void test_parallel_and_corner_rays() {
     assert(on_edge.has_value() && approx(on_edge->x, 0.0) && approx(on_edge->y, 10.0));
 }
 
+// Regression tests for CodeRabbit review findings (small/huge scales, subnormal dirs, tight box).
+void test_edge_scales_and_tight_box() {
+    const fortune::clip::Box box{0.0, 0.0, 10.0, 10.0};
+
+    // Subnormal direction component must not reject valid Y exit.
+    const auto sub_ray = fortune::clip::ray_box_intersection({5.0, 5.0}, {1e-310, 1.0}, box);
+    assert(sub_ray.has_value() && approx(sub_ray->x, 5.0) && approx(sub_ray->y, 10.0));
+
+    // Interior segment with subnormal dx must remain accepted.
+    const auto sub_seg = fortune::clip::clip_segment({0.0, 1.0}, {1e-310, 2.0}, box);
+    assert(sub_seg.has_value() && approx(sub_seg->first.y, 1.0) && approx(sub_seg->second.y, 2.0));
+
+    // Huge single site bounding_box does not collapse to zero width.
+    {
+        const std::vector<geo::Point2> huge = {{1e20, 0.0}};
+        dcel::Dcel d;
+        d.add_face(0);
+        const auto hbox = fortune::clip::bounding_box(huge, d);
+        assert(hbox.has_value() && hbox->xmin < hbox->xmax && hbox->ymin < hbox->ymax);
+    }
+
+    // Tiny-scale two-site bisector keeps distinct corners and edges.
+    {
+        const std::vector<geo::Point2> tiny = {{0.0, 0.0}, {4e-13, 0.0}};
+        const fortune::clip::Box tbox{-1e-13, -1e-13, 5e-13, 1e-13};
+        dcel::Dcel d;
+        const dcel::FaceId f0 = d.add_face(0);
+        const dcel::FaceId f1 = d.add_face(1);
+        d.make_edge(-1, -1, f0, f1);
+        fortune::clip::clip_to_box(tiny, d, tbox);
+        const auto rep = dcel::validate::check(d);
+        assert(rep.ok && rep.f == 2);
+    }
+
+    // Large-scale two-site bisector sorts perimeter parameters properly.
+    {
+        const std::vector<geo::Point2> large = {{0.0, 0.0}, {4e12, 0.0}};
+        const fortune::clip::Box lbox{-1e12, -1e12, 5e12, 1e12};
+        dcel::Dcel d;
+        const dcel::FaceId f0 = d.add_face(0);
+        const dcel::FaceId f1 = d.add_face(1);
+        d.make_edge(-1, -1, f0, f1);
+        fortune::clip::clip_to_box(large, d, lbox);
+        const auto rep = dcel::validate::check(d);
+        assert(rep.ok && rep.f == 2);
+    }
+
+    // Extreme-scale (1e200) nearest-site distance comparison must not overflow.
+    {
+        const std::vector<geo::Point2> big = {{0.0, 0.0}, {1e200, 0.0}};
+        const fortune::clip::Box bbox{-1e199, -1e199, 1.1e200, 1e199};
+        dcel::Dcel d;
+        const dcel::FaceId f0 = d.add_face(0);
+        const dcel::FaceId f1 = d.add_face(1);
+        d.make_edge(-1, -1, f0, f1);
+        fortune::clip::clip_to_box(big, d, bbox);
+        const auto rep = dcel::validate::check(d);
+        assert(rep.ok && rep.f == 2);
+    }
+
+    // Tight box dropping all exterior rays leaves one rectangular cell with valid face_cycle(0).
+    {
+        const std::vector<geo::Point2> tri = {{0.0, 0.0}, {4.0, 0.0}, {2.0, 4.0}};
+        auto res = fortune::build(tri);
+        assert(res.status == fortune::BuildResult::Status::Ok);
+        const fortune::clip::Box tight{0.0, 0.0, 1.0, 1.0};
+        fortune::clip::clip_to_box(tri, res.diagram, tight);
+        const auto rep = dcel::validate::check(res.diagram);
+        assert(rep.ok && rep.v == 4 && rep.e == 4 && rep.f == 1);
+        assert(res.diagram.face_cycle(0).items.size() == 4);
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -232,6 +305,7 @@ int main() {
     test_oc3_preserved_after_clipping();
     test_degenerate_low_n_and_collinear();
     test_parallel_and_corner_rays();
+    test_edge_scales_and_tight_box();
     std::cout << "clip_test: all checks passed.\n";
     return 0;
 }
