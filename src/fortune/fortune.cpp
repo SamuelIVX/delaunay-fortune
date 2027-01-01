@@ -449,11 +449,12 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         if (o == geo::Sign::Zero) {
             continue;
         }
-        const geo::Sign inc =
-            (o == geo::Sign::Negative) ? geo::incircle(p2, p3, p1, p4)
-                                       : geo::incircle(p1, p3, p2, p4);
+        geo::Sign inc = geo::Sign::Zero;
         if (o == geo::Sign::Negative) {
             std::swap(s1, s2);
+            inc = geo::incircle(p2, p3, p1, p4);
+        } else {
+            inc = geo::incircle(p1, p3, p2, p4);
         }
         if (inc != geo::Sign::Positive) {
             continue;
