@@ -101,7 +101,7 @@ An independent code audit against `83ac35f` confirmed `OC-1` (exact predicates, 
 1. **ε-scale degeneracies (`OC-3` gap):** 1-ULP `y`-ties, `1e-14`/`1e-15` near-cocircular jitter, and `1e15`-shifted inputs can mismatch the oracle because `locate_arc_above` compares `site.x` directly against floating-point breakpoints (no tolerance), the `y_bot` enqueue check uses a `1e-12` relative tolerance, and `repair_near_tied_edges` only inspects short edges (`<= 1e-10` relative).
 2. **Quadratic vertex welding on shared-`x` inputs:** `reconcile_cocircular_diagonals` sorts by `x` only, so two-column point sets with all Voronoi vertices on one vertical line degrade to `O(V²)`. On random inputs it remains near-linear.
 3. **5M fuzz campaign scope:** 5 generators with overall `n ∈ [5, 28]` (uniform/grid-snapped `[5, 25]`, clustered `[8, 28]`, cocircular/collinear perturbed `[5, 20]`); only the two perturbed generators add jitter drawn from `U(-1e-9, 1e-9)`. The growth fit spans one decade (`n = 1k → 10k`).
-4. **3D viewer provenance:** the embedded default scene and `render_main --json` cells come from C++, while **Generate new** runs a lightweight JS Bowyer–Watson preview helper and `render_main --json` exports `delaunay` triangles from the oracle.
+4. **3D viewer provenance:** the embedded default scene and `render_main --json` export cells and `delaunay` triangles from Fortune's own dual via `viz::json::extract_fortune_triangles` (`schema_version: 1`). **Generate new** runs C++17 Fortune compiled to WebAssembly (`docs/wasm`, rebuilt with `scripts/build-wasm.sh`) when loaded, falling back to a lightweight JS preview helper if WASM is unavailable.
 
 ---
 

@@ -88,3 +88,9 @@ jobs:
 
       - name: Viewer JSON schema smoke test
         run: node test/viewer_schema_test.mjs
+
+      - name: WASM Fortune smoke test
+        run: node test/wasm_smoke_test.mjs
+
+      - name: Verify committed WASM matches source hash
+        run: sha256sum -c docs/wasm/sources.sha256
