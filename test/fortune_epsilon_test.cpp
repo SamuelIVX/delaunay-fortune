@@ -98,7 +98,8 @@ void test_one_ulp_y_ties() {
             ++total;
             if (check_matches_oracle(pts, fortune::BeachLine::Mode::BalancedBST,
                                      "1ulp_y_tie n=" + std::to_string(n) +
-                                         " trial=" + std::to_string(trial))) {
+                                         " trial=" + std::to_string(trial),
+                                     /*validate_clipped=*/true)) {
                 ++passed;
             }
         }
@@ -161,6 +162,25 @@ void test_near_horizontal_line() {
     std::cout << "near_horizontal_line: " << passed << "/" << total << "\n";
 }
 
+void test_1e15_shifted() {
+    std::mt19937_64 rng(42ULL);
+    std::uniform_real_distribution<double> u(0.0, 1.0);
+    int passed = 0;
+    const int total = 20;
+    for (int trial = 0; trial < total; ++trial) {
+        std::vector<geo::Point2> pts;
+        pts.reserve(30);
+        for (int i = 0; i < 30; ++i) {
+            pts.push_back({1e15 + u(rng), 1e15 + u(rng)});
+        }
+        if (check_matches_oracle(pts, fortune::BeachLine::Mode::BalancedBST,
+                                 "1e15_shifted n=30 trial=" + std::to_string(trial))) {
+            ++passed;
+        }
+    }
+    std::cout << "1e15_shifted: " << passed << "/" << total << "\n";
+}
+
 }  // namespace
 
 int main() {
@@ -168,6 +188,7 @@ int main() {
     test_one_ulp_y_ties();
     test_near_cocircular_eps();
     test_near_horizontal_line();
+    test_1e15_shifted();
     if (g_failures != 0) {
         std::cerr << g_failures << " epsilon regression check(s) failed.\n";
         return EXIT_FAILURE;

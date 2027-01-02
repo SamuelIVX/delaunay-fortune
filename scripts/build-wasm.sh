@@ -18,6 +18,7 @@ em++ -std=c++17 -O2 -ffp-contract=off -DNDEBUG \
   "${ROOT}/src/fortune/breakpoint.cpp" \
   "${ROOT}/src/fortune/event_queue.cpp" \
   "${ROOT}/src/fortune/beachline.cpp" \
+  "${ROOT}/src/fortune/legalize.cpp" \
   "${ROOT}/src/fortune/fortune.cpp" \
   "${ROOT}/src/fortune/clip.cpp" \
   "${ROOT}/src/viz/json_export.cpp" \
@@ -43,6 +44,7 @@ chmod 644 "${OUT_DIR}/fortune.wasm"
     src/fortune/breakpoint.cpp src/fortune/breakpoint.hpp \
     src/fortune/event_queue.cpp src/fortune/event_queue.hpp \
     src/fortune/beachline.cpp src/fortune/beachline.hpp \
+    src/fortune/legalize.cpp src/fortune/legalize.hpp \
     src/fortune/fortune.cpp src/fortune/fortune.hpp \
     src/fortune/clip.cpp src/fortune/clip.hpp \
     src/viz/json_export.cpp src/viz/json_export.hpp \

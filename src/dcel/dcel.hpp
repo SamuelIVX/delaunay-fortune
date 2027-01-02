@@ -39,6 +39,7 @@ struct Face {
 class Dcel {
   public:
     VertexId add_vertex(const geo::Point2& p);
+    void set_vertex_pos(VertexId v, const geo::Point2& p);
     void reserve(std::size_t n_vertices, std::size_t n_half_edges, std::size_t n_faces);
     HalfEdgeId make_edge(VertexId u, VertexId v, FaceId left, FaceId right);
     HalfEdgeId make_ray(VertexId u, const geo::Point2& dir, FaceId left, FaceId right);
