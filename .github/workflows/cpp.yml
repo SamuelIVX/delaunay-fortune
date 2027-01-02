@@ -61,6 +61,7 @@ jobs:
           ./build-san/dcel_test
           ./build-san/fortune_core_test
           ./build-san/fortune_degeneracy_test
+          ./build-san/fortune_epsilon_test
           ./build-san/differential_test 200
           ./build-san/clip_test
           ./build-san/viz_test
@@ -84,3 +85,6 @@ jobs:
         run: |
           find src test tools bench -type f \( -name '*.hpp' -o -name '*.cpp' \) -print0 \
             | xargs -0 clang-format --dry-run --Werror
+
+      - name: Viewer JSON schema smoke test
+        run: node test/viewer_schema_test.mjs
