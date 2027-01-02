@@ -26,6 +26,7 @@ class BeachLine {
     explicit BeachLine(const std::vector<geo::Point2>& sites, Mode mode = Mode::BalancedBST);
 
     bool empty() const { return head_ == -1; }
+    void reserve(std::size_t capacity) { nodes_.reserve(capacity); }
     std::size_t size() const { return live_count_; }
 
     /// Insert the initial single arc when the beach line is empty.

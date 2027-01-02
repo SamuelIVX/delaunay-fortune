@@ -6,9 +6,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <functional>
 #include <map>
+#include <queue>
 #include <set>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "dcel/to_triangulation.hpp"
@@ -20,6 +24,18 @@ namespace fortune {
 namespace {
 
 constexpr double kMaxSupportedCoord = 1e75;
+
+inline std::uint64_t pack_edge(int a, int b) {
+    if (a > b) {
+        std::swap(a, b);
+    }
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(a)) << 32) |
+           static_cast<std::uint32_t>(b);
+}
+
+inline std::pair<int, int> unpack_edge(std::uint64_t key) {
+    return {static_cast<int>(key >> 32), static_cast<int>(key & 0xffffffffULL)};
+}
 
 bool is_stale(const Event& e, const BeachLine& bl) {
     if (!bl.is_alive(e.arc)) {
@@ -118,12 +134,8 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
     const auto& hedges = diagram.half_edges();
     const auto& faces = diagram.faces();
 
-    // Record existing undirected dual edges so we never duplicate an already-emitted edge.
-    oracle::EdgeSet existing = dcel::to_triangulation::dual_edges(diagram);
-
-    // Group Voronoi vertices by quantized proximity (cluster coinciding circle-event centers).
-    // For each vertex, collect all incident site indices.
-    std::vector<std::set<int>> vert_sites(verts.size());
+    // Collect all incident site indices per vertex using compact vectors (degree is typically 3-4).
+    std::vector<std::vector<int>> vert_sites(verts.size());
     for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
         if (!diagram.is_active(h)) {
             continue;
@@ -134,7 +146,10 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
             f < static_cast<dcel::FaceId>(faces.size())) {
             const int si = faces[static_cast<std::size_t>(f)].site_index;
             if (si >= 0 && si < static_cast<int>(sites.size())) {
-                vert_sites[static_cast<std::size_t>(u)].insert(si);
+                auto& vs = vert_sites[static_cast<std::size_t>(u)];
+                if (std::find(vs.begin(), vs.end(), si) == vs.end()) {
+                    vs.push_back(si);
+                }
             }
         }
     }
@@ -152,42 +167,62 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         }
         return x;
     };
+    bool any_merged = false;
     auto unite = [&](int a, int b) {
         a = find(a);
         b = find(b);
         if (a != b) {
             parent[static_cast<std::size_t>(b)] = a;
+            any_merged = true;
         }
     };
 
-    // Sort vertex indices by x so nearby candidate pairs are found in O(V log V) instead of O(V^2).
+    // Sweep vertices by x with an active (y, vid) balanced tree and expiry min-heap so shared-x
+    // columns (grids, two-column strips) stay O(V log V) instead of degrading to O(V^2).
+    // For hypot(dx, dy) <= 1e-10 * (1 + max(|xi|,|yi|,|xj|,|yj|)), dist <= 2e-10 * (1 +
+    // max(|x|,|y|)) holds symmetrically for both endpoints.
     std::vector<int> v_order(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
         v_order[i] = static_cast<int>(i);
     }
     std::sort(v_order.begin(), v_order.end(), [&](int a, int b) {
-        return verts[static_cast<std::size_t>(a)].pos.x < verts[static_cast<std::size_t>(b)].pos.x;
+        const auto& pa = verts[static_cast<std::size_t>(a)].pos;
+        const auto& pb = verts[static_cast<std::size_t>(b)].pos;
+        return pa.x < pb.x || (pa.x == pb.x && pa.y < pb.y);
     });
 
-    for (std::size_t oi = 0; oi < v_order.size(); ++oi) {
-        const std::size_t i = static_cast<std::size_t>(v_order[oi]);
-        for (std::size_t oj = oi + 1; oj < v_order.size(); ++oj) {
-            const std::size_t j = static_cast<std::size_t>(v_order[oj]);
-            const double scale =
-                1.0 + std::max({std::fabs(verts[i].pos.x), std::fabs(verts[i].pos.y),
-                                std::fabs(verts[j].pos.x), std::fabs(verts[j].pos.y)});
-            const double dx = verts[j].pos.x - verts[i].pos.x;
-            if (dx > 1e-10 * scale && verts[j].pos.x > verts[i].pos.x) {
-                break;
-            }
-            const double dy = verts[i].pos.y - verts[j].pos.y;
+    using ActiveKey = std::pair<double, int>;
+    std::set<ActiveKey> active;
+    using ExpireItem = std::pair<double, int>;
+    std::priority_queue<ExpireItem, std::vector<ExpireItem>, std::greater<ExpireItem>> expire_pq;
+
+    for (int vi : v_order) {
+        const std::size_t i = static_cast<std::size_t>(vi);
+        const geo::Point2& pi = verts[i].pos;
+        const double mi = 1.0 + std::max(std::fabs(pi.x), std::fabs(pi.y));
+        const double wi = 2e-10 * mi;
+
+        while (!expire_pq.empty() && expire_pq.top().first < pi.x) {
+            const int old_v = expire_pq.top().second;
+            expire_pq.pop();
+            active.erase({verts[static_cast<std::size_t>(old_v)].pos.y, old_v});
+        }
+
+        auto lo = active.lower_bound({pi.y - wi, -1});
+        auto hi = active.upper_bound({pi.y + wi, static_cast<int>(verts.size())});
+        for (auto it = lo; it != hi; ++it) {
+            const std::size_t j = static_cast<std::size_t>(it->second);
+            const geo::Point2& pj = verts[j].pos;
+            const double scale = 1.0 + std::max({std::fabs(pi.x), std::fabs(pi.y), std::fabs(pj.x),
+                                                 std::fabs(pj.y)});
+            const double dx = pi.x - pj.x;
+            const double dy = pi.y - pj.y;
             if (std::hypot(dx, dy) <= 1e-10 * scale) {
                 // Confirm exact cocircularity before merging distinct vertices.
                 if (vert_sites[i].size() >= 3 && !vert_sites[j].empty()) {
-                    auto it = vert_sites[i].begin();
-                    const int s0 = *it++;
-                    const int s1 = *it++;
-                    const int s2 = *it++;
+                    const int s0 = vert_sites[i][0];
+                    const int s1 = vert_sites[i][1];
+                    const int s2 = vert_sites[i][2];
                     for (int sj : vert_sites[j]) {
                         if (sj == s0 || sj == s1 || sj == s2) {
                             continue;
@@ -204,7 +239,18 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
                 }
             }
         }
+
+        active.emplace(pi.y, vi);
+        expire_pq.emplace(pi.x + wi, vi);
     }
+
+    // Fast path: general-position inputs have no merged cocircular vertices.
+    if (!any_merged) {
+        return;
+    }
+
+    // Record existing undirected dual edges only when reconciling cocircular clusters.
+    oracle::EdgeSet existing = dcel::to_triangulation::dual_edges(diagram);
 
     // Index active half-edges once by canonical site pair (O(E log E)) so cluster cleanup never
     // rescans the full half-edge array.
@@ -367,14 +413,12 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
     const dcel::FaceId n_faces = static_cast<dcel::FaceId>(faces.size());
     const std::size_t n_sites = sites.size();
 
-    using Edge = std::pair<int, int>;
-    auto norm_edge = [](int a, int b) -> Edge { return a < b ? Edge{a, b} : Edge{b, a}; };
-
-    // Collect active dual edges and map each canonical pair -> active half-edge IDs.
-    std::map<Edge, std::vector<dcel::HalfEdgeId>> edges_by_pair;
+    // Collect active dual edges using packed 64-bit keys to avoid per-edge tree allocations.
     std::vector<std::vector<int>> adj(n_sites);
-    std::set<Edge> dual;
-    std::vector<Edge> worklist;
+    std::unordered_set<std::uint64_t> dual;
+    dual.reserve(n_sites * 3 + 16);
+    std::vector<std::uint64_t> worklist;
+    worklist.reserve(n_sites * 3 + 16);
 
     for (dcel::HalfEdgeId h = 0; h < init_he; ++h) {
         if (!diagram.is_active(h)) {
@@ -391,15 +435,15 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         }
         const int s1 = faces[static_cast<std::size_t>(f1)].site_index;
         const int s2 = faces[static_cast<std::size_t>(f2)].site_index;
-        if (s1 < 0 || s2 < 0 || s1 == s2) {
+        if (s1 < 0 || s2 < 0 || s1 == s2 || s1 >= static_cast<int>(n_sites) ||
+            s2 >= static_cast<int>(n_sites)) {
             continue;
         }
-        const Edge e = norm_edge(s1, s2);
-        edges_by_pair[e].push_back(h);
-        if (dual.insert(e).second) {
-            adj[static_cast<std::size_t>(e.first)].push_back(e.second);
-            adj[static_cast<std::size_t>(e.second)].push_back(e.first);
-            worklist.push_back(e);
+        const std::uint64_t key = pack_edge(s1, s2);
+        if (dual.insert(key).second) {
+            adj[static_cast<std::size_t>(s1)].push_back(s2);
+            adj[static_cast<std::size_t>(s2)].push_back(s1);
+            worklist.push_back(key);
         }
     }
     if (dual.empty()) {
@@ -412,8 +456,10 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
     };
 
     // Find the unique opposite vertex forming an empty triangle on the requested side of (a -> b).
+    std::vector<int> cands;
+    cands.reserve(8);
     auto find_opposite = [&](int a, int b, geo::Sign want_side) -> int {
-        std::vector<int> cands;
+        cands.clear();
         const bool use_a =
             adj[static_cast<std::size_t>(a)].size() <= adj[static_cast<std::size_t>(b)].size();
         const auto& scan = adj[static_cast<std::size_t>(use_a ? a : b)];
@@ -422,7 +468,7 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
             if (x == other) {
                 continue;
             }
-            if (dual.count(norm_edge(other, x)) == 0) {
+            if (dual.count(pack_edge(other, x)) == 0) {
                 continue;
             }
             const geo::Sign s = geo::orient2d(sites[static_cast<std::size_t>(a)],
@@ -458,17 +504,16 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         return best;
     };
 
-    const std::set<Edge> orig_dual = dual;
+    std::unordered_set<std::uint64_t> orig_dual;
     const std::size_t max_flips = dual.size() * 16 + 64;
     std::size_t flips = 0;
 
     for (std::size_t wi = 0; wi < worklist.size() && flips < max_flips; ++wi) {
-        const Edge e = worklist[wi];
+        const std::uint64_t e = worklist[wi];
         if (dual.count(e) == 0) {
             continue;
         }
-        const int a = e.first;
-        const int b = e.second;
+        const auto [a, b] = unpack_edge(e);
         const int c = find_opposite(a, b, geo::Sign::Positive);
         const int d = find_opposite(a, b, geo::Sign::Negative);
         if (c < 0 || d < 0 || c == d) {
@@ -486,9 +531,13 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         if (geo::incircle(pa, pd, pb, pc) != geo::Sign::Positive) {
             continue;
         }
-        const Edge ne = norm_edge(c, d);
+        const std::uint64_t ne = pack_edge(c, d);
         if (dual.count(ne) > 0) {
             continue;
+        }
+
+        if (flips == 0) {
+            orig_dual = dual;
         }
 
         // Flip (a, b) -> (c, d) in the dual graph and re-queue the 4 quad boundary edges.
@@ -499,15 +548,40 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         adj[static_cast<std::size_t>(c)].push_back(d);
         adj[static_cast<std::size_t>(d)].push_back(c);
 
-        worklist.push_back(norm_edge(a, d));
-        worklist.push_back(norm_edge(d, b));
-        worklist.push_back(norm_edge(b, c));
-        worklist.push_back(norm_edge(c, a));
+        worklist.push_back(pack_edge(a, d));
+        worklist.push_back(pack_edge(d, b));
+        worklist.push_back(pack_edge(b, c));
+        worklist.push_back(pack_edge(c, a));
         ++flips;
     }
 
     if (flips == 0) {
         return;
+    }
+
+    // Build half-edge index only when at least one flip needs to be written back to the DCEL.
+    std::unordered_map<std::uint64_t, std::vector<dcel::HalfEdgeId>> edges_by_pair;
+    edges_by_pair.reserve(orig_dual.size());
+    for (dcel::HalfEdgeId h = 0; h < init_he; ++h) {
+        if (!diagram.is_active(h)) {
+            continue;
+        }
+        const dcel::HalfEdgeId t = diagram.twin(h);
+        if (t < 0 || h > t) {
+            continue;
+        }
+        const dcel::FaceId f1 = diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
+        const dcel::FaceId f2 = diagram.half_edges()[static_cast<std::size_t>(t)].incident_face;
+        if (f1 < 0 || f2 < 0 || f1 >= n_faces || f2 >= n_faces) {
+            continue;
+        }
+        const int s1 = faces[static_cast<std::size_t>(f1)].site_index;
+        const int s2 = faces[static_cast<std::size_t>(f2)].site_index;
+        if (s1 < 0 || s2 < 0 || s1 == s2 || s1 >= static_cast<int>(n_sites) ||
+            s2 >= static_cast<int>(n_sites)) {
+            continue;
+        }
+        edges_by_pair[pack_edge(s1, s2)].push_back(h);
     }
 
     // Apply net edge removals to the DCEL, welding finite endpoints of removed edges so
@@ -539,7 +613,7 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
 
     bool any_welded = false;
     dcel::VertexId anchor = verts.empty() ? -1 : 0;
-    for (const Edge& e : orig_dual) {
+    for (std::uint64_t e : orig_dual) {
         if (dual.count(e) > 0) {
             continue;
         }
@@ -586,12 +660,13 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
     if (anchor == -1) {
         return;
     }
-    for (const Edge& e : dual) {
+    for (std::uint64_t e : dual) {
         if (orig_dual.count(e) > 0) {
             continue;
         }
-        diagram.make_edge(anchor, anchor, site_faces[static_cast<std::size_t>(e.first)],
-                          site_faces[static_cast<std::size_t>(e.second)]);
+        const auto [s1, s2] = unpack_edge(e);
+        diagram.make_edge(anchor, anchor, site_faces[static_cast<std::size_t>(s1)],
+                          site_faces[static_cast<std::size_t>(s2)]);
     }
 }
 
@@ -621,6 +696,21 @@ void link_face_cycles(dcel::Dcel& diagram) {
     for (dcel::FaceId f = 0; f < static_cast<dcel::FaceId>(faces.size()); ++f) {
         auto& list = buckets[static_cast<std::size_t>(f)];
         if (list.size() < 2) {
+            continue;
+        }
+        if (list.size() <= 16) {
+            for (dcel::HalfEdgeId a : list) {
+                const dcel::VertexId ta = diagram.target(a);
+                if (ta == -1) {
+                    continue;
+                }
+                for (dcel::HalfEdgeId b : list) {
+                    if (b != a && diagram.origin(b) == ta) {
+                        diagram.link_next(a, b);
+                        break;
+                    }
+                }
+            }
             continue;
         }
         std::unordered_map<dcel::VertexId, dcel::HalfEdgeId> out_at;
@@ -681,14 +771,17 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
         return res;
     }
 
-    // 4. Allocate one DCEL face per deduplicated site.
-    std::vector<dcel::FaceId> site_faces(static_cast<std::size_t>(n));
+    // 4. Pre-reserve storage and allocate one DCEL face per deduplicated site.
+    const std::size_t un = static_cast<std::size_t>(n);
+    res.diagram.reserve(un * 2, un * 6, un);
+    std::vector<dcel::FaceId> site_faces(un);
     for (int i = 0; i < n; ++i) {
         site_faces[static_cast<std::size_t>(i)] = res.diagram.add_face(i);
     }
 
     // 5. Seed event queue with all site events.
     EventQueue queue;
+    queue.reserve(un * 2);
     for (int i = 0; i < n; ++i) {
         Event se;
         se.kind = Event::Kind::Site;
@@ -698,6 +791,7 @@ BuildResult build(std::vector<geo::Point2> sites, SnapshotCallback on_snapshot,
     }
 
     BeachLine bl(unique, mode);
+    bl.reserve(un * 2);
     double top_y = 0.0;
     bool have_top = false;
     ArcId top_tail = -1;  // Cached rightmost arc for O(1) equal-topmost-y insertions.

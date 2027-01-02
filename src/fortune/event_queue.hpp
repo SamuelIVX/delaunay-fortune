@@ -28,6 +28,7 @@ struct Event {
 class EventQueue {
   public:
     EventId push(Event e);
+    void reserve(std::size_t capacity) { heap_.reserve(capacity); }
     bool empty() const { return heap_.empty(); }
     Event pop();
     std::size_t size() const { return heap_.size(); }

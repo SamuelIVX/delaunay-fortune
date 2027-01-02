@@ -9,6 +9,12 @@
 
 namespace dcel {
 
+void Dcel::reserve(std::size_t n_vertices, std::size_t n_half_edges, std::size_t n_faces) {
+    vertices_.reserve(n_vertices);
+    half_edges_.reserve(n_half_edges);
+    faces_.reserve(n_faces);
+}
+
 VertexId Dcel::add_vertex(const geo::Point2& p) {
     const VertexId id = static_cast<VertexId>(vertices_.size());
     vertices_.push_back(Vertex{p, -1});
