@@ -168,8 +168,7 @@ int main(int argc, char** argv) {
             break;
         }
     }
-    const bool all_ok =
-        fuzz.mismatches == 0 && matrix_ok && robust.robust_ok && robust.fast_wrong;
+    const bool all_ok = fuzz.mismatches == 0 && matrix_ok && robust.robust_ok && robust.fast_wrong;
     return all_ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 #endif
