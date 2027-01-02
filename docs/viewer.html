@@ -384,7 +384,7 @@
           </select>
           <button id="btn-generate" type="button" class="btn primary">Generate new</button>
         </div>
-        <p class="note">JS preview helper — not the C++ exact-predicate Fortune engine.</p>
+        <p class="note" id="engine-status">JS preview helper — not the C++ exact-predicate Fortune engine.</p>
         <label class="file-label">
           Load JSON from render_main
           <input id="file-input" type="file" accept=".json,application/json" />
@@ -1091,16 +1091,51 @@
     rngCount.oninput = () => { document.getElementById('val-count').textContent = rngCount.value; };
     const MAX_JSON_BYTES = 5 * 1024 * 1024;
     const jsonError = document.getElementById('json-error');
+    const engineStatus = document.getElementById('engine-status');
     function showJsonError(msg) {
       jsonError.textContent = msg;
       jsonError.hidden = !msg;
+    }
+
+    // Progressive enhancement: load the real C++17 Fortune WebAssembly module when available.
+    let wasmModule = null;
+    import('./wasm/fortune.js')
+      .then(mod => mod.default())
+      .then(instance => {
+        wasmModule = instance;
+        engineStatus.textContent = 'Engine: C++17 Fortune (WebAssembly) — exact predicates active.';
+      })
+      .catch(() => {
+        // Keep JS preview fallback silently when WASM is unavailable (e.g., offline file://).
+      });
+
+    function buildDiagramWasm(sites) {
+      if (!wasmModule) return null;
+      const count = sites.length;
+      const byteLen = count * 2 * 8;
+      const ptr = wasmModule._malloc(byteLen);
+      if (!ptr) return null;
+      try {
+        const view = new Float64Array(wasmModule.HEAPF64.buffer, ptr, count * 2);
+        for (let i = 0; i < count; i++) {
+          view[i * 2] = sites[i][0];
+          view[i * 2 + 1] = sites[i][1];
+        }
+        const outPtr = wasmModule._compute_diagram_json(ptr, count);
+        const parsed = JSON.parse(wasmModule.UTF8ToString(outPtr));
+        if (parsed.error || !isValidDataset(parsed)) return null;
+        return parsed;
+      } finally {
+        wasmModule._free(ptr);
+      }
     }
 
     document.getElementById('btn-generate').onclick = () => {
       showJsonError('');
       const count = parseInt(rngCount.value, 10);
       const pattern = document.getElementById('sel-pattern').value;
-      const fresh = buildDiagramJS(generateSites(count, pattern));
+      const sites = generateSites(count, pattern);
+      const fresh = buildDiagramWasm(sites) || buildDiagramJS(sites);
       loadDataset(fresh, true);
     };
 

@@ -47,6 +47,7 @@ target_compile_options(fortune PUBLIC ${DF_STRICT_FLAGS})
 add_library(viz
     src/viz/svg_writer.cpp
     src/viz/render.cpp
+    src/viz/json_export.cpp
 )
 target_link_libraries(viz PUBLIC geo oracle dcel fortune)
 target_include_directories(viz PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
