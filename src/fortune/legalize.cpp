@@ -210,6 +210,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
     const auto& hedges = diagram.half_edges();
     const auto& faces = diagram.faces();
 
+    // 1. Collect unique incident site indices for every Voronoi vertex.
     std::vector<SmallAdj> vert_sites(verts.size());
     for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(hedges.size()); ++h) {
         if (!diagram.is_active(h)) {
@@ -235,6 +236,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         }
     }
 
+    // 2. Initialize union-find structure to cluster coinciding Voronoi vertices.
     std::vector<int> parent(verts.size());
     for (std::size_t i = 0; i < verts.size(); ++i) {
         parent[i] = static_cast<int>(i);
@@ -326,10 +328,12 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         expire_pq.emplace(pi.x + wi, vi);
     }
 
+    // Fast path: general-position inputs have no merged cocircular vertices.
     if (!any_merged) {
         return;
     }
 
+    // 3. Index existing dual edges and active half-edges by canonical site pair.
     oracle::EdgeSet existing = dcel::to_triangulation::dual_edges(diagram);
 
     std::map<std::pair<int, int>, std::vector<dcel::HalfEdgeId>> edges_by_pair;
@@ -355,6 +359,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         edges_by_pair[{std::min(s1, s2), std::max(s1, s2)}].push_back(h);
     }
 
+    // 4. Gather per-cluster site sets and member vertex IDs for welding.
     std::map<int, std::pair<dcel::VertexId, std::set<int>>> clusters;
     std::map<int, std::vector<dcel::VertexId>> cluster_verts;
     for (std::size_t i = 0; i < verts.size(); ++i) {
@@ -372,6 +377,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         weld_to[i] = static_cast<dcel::VertexId>(i);
     }
 
+    // 5. Canonicalize each verified cocircular cluster (k >= 4) to the minimum SoS rank fan.
     for (const auto& kv : clusters) {
         const dcel::VertexId vid = kv.second.first;
         const auto& site_set = kv.second.second;
@@ -387,6 +393,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
                    std::atan2(pb.y - center.y, pb.x - center.x);
         });
 
+        // Verify every site in the cluster is genuinely cocircular with the first three.
         bool all_cocirc = true;
         for (std::size_t k = 3; k < poly.size(); ++k) {
             if (geo::incircle(sites[static_cast<std::size_t>(poly[0])],
@@ -405,6 +412,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
             weld_to[static_cast<std::size_t>(mv)] = vid;
         }
 
+        // Rotate polygon so index 0 is the minimum sos_compare rank vertex.
         std::size_t min_idx = 0;
         for (std::size_t k = 1; k < poly.size(); ++k) {
             if (geo::degeneracy::sos_compare(poly[k], poly[min_idx], sites) < 0) {
@@ -413,6 +421,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         }
         std::rotate(poly.begin(), poly.begin() + static_cast<std::ptrdiff_t>(min_idx), poly.end());
 
+        // Allow only polygon boundary edges plus canonical fan diagonals from poly[0].
         const int u = poly[0];
         std::set<std::pair<int, int>> allowed;
         for (std::size_t k = 0; k < poly.size(); ++k) {
@@ -420,11 +429,13 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
             const int b = std::max(poly[k], poly[(k + 1) % poly.size()]);
             allowed.emplace(a, b);
         }
+        // Emit zero-length degenerate dual edges for the canonical fan diagonals.
         for (std::size_t k = 2; k + 1 < poly.size(); ++k) {
             const int v = poly[k];
             allowed.emplace(std::min(u, v), std::max(u, v));
         }
 
+        // Remove any non-canonical diagonal half-edges within the cluster.
         for (std::size_t i = 0; i < poly.size(); ++i) {
             for (std::size_t j = i + 1; j < poly.size(); ++j) {
                 const int a = std::min(poly[i], poly[j]);
@@ -445,6 +456,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
             }
         }
 
+        // Emit zero-length degenerate dual edges for the canonical fan diagonals.
         for (std::size_t k = 2; k + 1 < poly.size(); ++k) {
             const int v = poly[k];
             const int a = std::min(u, v);
@@ -456,6 +468,7 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
         }
     }
 
+    // 6. Apply vertex welding onto active half-edges so replaced diagonals leave no gaps.
     for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
          ++h) {
         if (!diagram.is_active(h)) {
