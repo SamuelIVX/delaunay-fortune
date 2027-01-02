@@ -91,3 +91,6 @@ jobs:
 
       - name: WASM Fortune smoke test
         run: node test/wasm_smoke_test.mjs
+
+      - name: Verify committed WASM matches source hash
+        run: sha256sum -c docs/wasm/sources.sha256

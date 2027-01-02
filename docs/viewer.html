@@ -1103,7 +1103,7 @@
       .then(mod => mod.default())
       .then(instance => {
         wasmModule = instance;
-        engineStatus.textContent = 'Engine: C++17 Fortune (WebAssembly) — exact predicates active.';
+        engineStatus.textContent = 'C++17 Fortune (WebAssembly) ready for Generate new.';
       })
       .catch(() => {
         // Keep JS preview fallback silently when WASM is unavailable (e.g., offline file://).
@@ -1135,8 +1135,14 @@
       const count = parseInt(rngCount.value, 10);
       const pattern = document.getElementById('sel-pattern').value;
       const sites = generateSites(count, pattern);
-      const fresh = buildDiagramWasm(sites) || buildDiagramJS(sites);
-      loadDataset(fresh, true);
+      const wasmData = buildDiagramWasm(sites);
+      if (wasmData) {
+        engineStatus.textContent = 'Showing: C++17 Fortune (WebAssembly) — exact predicates.';
+        loadDataset(wasmData, true);
+      } else {
+        engineStatus.textContent = 'Showing: JS preview helper — not the C++ exact-predicate engine.';
+        loadDataset(buildDiagramJS(sites), true);
+      }
     };
 
     document.getElementById('file-input').onchange = e => {
@@ -1155,6 +1161,13 @@
             return;
           }
           showJsonError('');
+          if (parsed.provenance === 'fortune-wasm') {
+            engineStatus.textContent = 'Showing: loaded JSON (C++17 Fortune WASM).';
+          } else if (parsed.provenance === 'fortune-dual') {
+            engineStatus.textContent = 'Showing: loaded JSON (render_main --json Fortune dual).';
+          } else {
+            engineStatus.textContent = 'Showing: loaded JSON dataset.';
+          }
           loadDataset(parsed, true);
         } catch {
           showJsonError('Invalid JSON file. Expected output from render_main --json.');

@@ -47,10 +47,17 @@ assert.equal(sample.provenance, 'fortune-wasm');
 assert.equal(isValidDataset(sample), true);
 assert.equal(sample.delaunay.length, 8);
 
-// 2. Cocircular 4-site square must produce 2 non-overlapping triangles.
+// 2. Cocircular 4-site square must produce exactly one of the two valid non-overlapping triangulations.
 const sq = runWasm([[0, 0], [1, 0], [1, 1], [0, 1]]);
 assert.equal(isValidDataset(sq), true);
-assert.equal(sq.delaunay.length, 2);
+const canonTris = sq.delaunay
+  .map(t => [...t].sort((a, b) => a - b).join(','))
+  .sort()
+  .join('|');
+assert.ok(
+  canonTris === '0,1,2|0,2,3' || canonTris === '0,1,3|1,2,3',
+  `unexpected square triangulation: ${canonTris}`
+);
 
 // 3. F1 audit 4-pt minimal counterexample — verifies exact predicates inside WebAssembly.
 const audit4 = runWasm([

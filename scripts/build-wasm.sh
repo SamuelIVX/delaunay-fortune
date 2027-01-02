@@ -29,5 +29,25 @@ em++ -std=c++17 -O2 -ffp-contract=off -DNDEBUG \
   -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","HEAPF64"]' \
   -o "${OUT_DIR}/fortune.js"
 
-echo "Built ${OUT_DIR}/fortune.js and ${OUT_DIR}/fortune.wasm"
-ls -lh "${OUT_DIR}/fortune.js" "${OUT_DIR}/fortune.wasm"
+chmod 644 "${OUT_DIR}/fortune.wasm"
+
+(
+  cd "${ROOT}"
+  shasum -a 256 \
+    scripts/build-wasm.sh \
+    tools/wasm_bridge.cpp \
+    src/geo/predicates.cpp src/geo/predicates.hpp \
+    src/geo/degeneracy.cpp src/geo/degeneracy.hpp \
+    src/dcel/dcel.cpp src/dcel/dcel.hpp \
+    src/dcel/to_triangulation.cpp src/dcel/to_triangulation.hpp \
+    src/fortune/breakpoint.cpp src/fortune/breakpoint.hpp \
+    src/fortune/event_queue.cpp src/fortune/event_queue.hpp \
+    src/fortune/beachline.cpp src/fortune/beachline.hpp \
+    src/fortune/fortune.cpp src/fortune/fortune.hpp \
+    src/fortune/clip.cpp src/fortune/clip.hpp \
+    src/viz/json_export.cpp src/viz/json_export.hpp \
+    > "${OUT_DIR}/sources.sha256"
+)
+
+echo "Built ${OUT_DIR}/fortune.js, ${OUT_DIR}/fortune.wasm, and ${OUT_DIR}/sources.sha256"
+ls -lh "${OUT_DIR}/fortune.js" "${OUT_DIR}/fortune.wasm" "${OUT_DIR}/sources.sha256"
