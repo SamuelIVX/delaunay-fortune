@@ -414,12 +414,15 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
     // Find the unique opposite vertex forming an empty triangle on the requested side of (a -> b).
     auto find_opposite = [&](int a, int b, geo::Sign want_side) -> int {
         std::vector<int> cands;
-        const auto& na = adj[static_cast<std::size_t>(a)];
-        for (int x : na) {
-            if (x == b) {
+        const bool use_a =
+            adj[static_cast<std::size_t>(a)].size() <= adj[static_cast<std::size_t>(b)].size();
+        const auto& scan = adj[static_cast<std::size_t>(use_a ? a : b)];
+        const int other = use_a ? b : a;
+        for (int x : scan) {
+            if (x == other) {
                 continue;
             }
-            if (dual.count(norm_edge(b, x)) == 0) {
+            if (dual.count(norm_edge(other, x)) == 0) {
                 continue;
             }
             const geo::Sign s = geo::orient2d(sites[static_cast<std::size_t>(a)],
@@ -444,10 +447,11 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
             const int x = cands[i];
             const auto& px = sites[static_cast<std::size_t>(x)];
             const auto& pbest = sites[static_cast<std::size_t>(best)];
-            const geo::Sign o1 = geo::orient2d(pa, pbest, px);
-            const geo::Sign o2 = geo::orient2d(pbest, pb, px);
-            const geo::Sign o3 = geo::orient2d(pb, pa, px);
-            if (o1 == want_side && o2 == want_side && o3 == want_side) {
+            // orient2d(pa, pb, px) == want_side already holds for all candidates; check the two
+            // remaining edges of triangle (pa, pb, pbest) with matching winding.
+            const geo::Sign o1 = geo::orient2d(pb, pbest, px);
+            const geo::Sign o2 = geo::orient2d(pbest, pa, px);
+            if (o1 == want_side && o2 == want_side) {
                 best = x;
             }
         }

@@ -33,7 +33,8 @@ bool check_matches_oracle(const std::vector<geo::Point2>& pts, fortune::BeachLin
                           const std::string& label, bool validate_clipped = false) {
     const auto ores = oracle::triangulate(pts);
     if (ores.status != oracle::BuildResult::Status::Ok) {
-        return true;
+        check(false, label + ": unexpected oracle non-Ok status");
+        return false;
     }
     auto fres = fortune::build(pts, nullptr, mode);
     if (fres.status != fortune::BuildResult::Status::Ok) {
