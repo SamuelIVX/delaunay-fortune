@@ -506,7 +506,68 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
                 }
                 continue;
             }
-            const auto clipped = clip_segment(pu, pv, box);
+
+            // When at least one endpoint lies far outside the box (e.g., near-collinear /
+            // 1-ULP horizontal strips with Voronoi vertices at ±1e15), interpolating between
+            // pu and pv loses precision. Intersect the exact site-pair bisector line directly.
+            const double box_span = std::max(box.xmax - box.xmin, box.ymax - box.ymin);
+            const double max_end =
+                std::max({std::fabs(pu.x), std::fabs(pu.y), std::fabs(pv.x), std::fabs(pv.y)});
+            const double box_mag =
+                std::max({1.0, box_span, std::fabs(box.xmin), std::fabs(box.xmax),
+                          std::fabs(box.ymin), std::fabs(box.ymax)});
+            std::optional<std::pair<geo::Point2, geo::Point2>> clipped;
+            if (max_end > 1e4 * box_mag &&
+                (!inside_or_on(pu, box, tol) || !inside_or_on(pv, box, tol))) {
+                const dcel::FaceId fl_id =
+                    diagram.half_edges()[static_cast<std::size_t>(he_id)].incident_face;
+                const dcel::FaceId fr_id =
+                    diagram.half_edges()[static_cast<std::size_t>(t)].incident_face;
+                if (fl_id >= 0 && fr_id >= 0) {
+                    const int si_l = faces[static_cast<std::size_t>(fl_id)].site_index;
+                    const int si_r = faces[static_cast<std::size_t>(fr_id)].site_index;
+                    const geo::Point2& fl = unique_sites[static_cast<std::size_t>(si_l)];
+                    const geo::Point2& fr = unique_sites[static_cast<std::size_t>(si_r)];
+                    const geo::Point2 mid{0.5 * (fl.x + fr.x), 0.5 * (fl.y + fr.y)};
+                    geo::Point2 dir{0.0, 0.0};
+                    if (normalize_dir({fl.y - fr.y, fr.x - fl.x}, dir)) {
+                        double tmin = -std::numeric_limits<double>::infinity();
+                        double tmax = std::numeric_limits<double>::infinity();
+                        if (line_box_slab(mid, dir, box, tmin, tmax) && tmin < tmax) {
+                            const geo::Point2 p0 =
+                                clamp_to_box({mid.x + tmin * dir.x, mid.y + tmin * dir.y}, box);
+                            const geo::Point2 p1 =
+                                clamp_to_box({mid.x + tmax * dir.x, mid.y + tmax * dir.y}, box);
+                            // Keep only if the finite segment [pu, pv] spans the bisector box hit.
+                            const double dx = pv.x - pu.x;
+                            const double dy = pv.y - pu.y;
+                            const double t_u = (pu.x - mid.x) * dir.x + (pu.y - mid.y) * dir.y;
+                            const double t_v = (pv.x - mid.x) * dir.x + (pv.y - mid.y) * dir.y;
+                            const double seg_lo = std::min(t_u, t_v);
+                            const double seg_hi = std::max(t_u, t_v);
+                            if (std::isfinite(dx) && std::isfinite(dy) &&
+                                std::max(seg_lo, tmin) < std::min(seg_hi, tmax)) {
+                                const double c0 = std::max(seg_lo, tmin);
+                                const double c1 = std::min(seg_hi, tmax);
+                                const geo::Point2 q0 =
+                                    clamp_to_box({mid.x + c0 * dir.x, mid.y + c0 * dir.y}, box);
+                                const geo::Point2 q1 =
+                                    clamp_to_box({mid.x + c1 * dir.x, mid.y + c1 * dir.y}, box);
+                                if (t_u <= t_v) {
+                                    clipped = std::make_pair(q0, q1);
+                                } else {
+                                    clipped = std::make_pair(q1, q0);
+                                }
+                                (void)p0;
+                                (void)p1;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!clipped.has_value()) {
+                clipped = clip_segment(pu, pv, box);
+            }
             if (!clipped.has_value() ||
                 on_same_boundary_side(clipped->first, clipped->second, box, tol)) {
                 diagram.remove_edge(he_id);
@@ -543,16 +604,52 @@ void clip_to_box(const std::vector<geo::Point2>& sites, dcel::Dcel& diagram, con
                 const dcel::VertexId nv = find_or_add_boundary_vertex(*hit);
                 diagram.set_target(ray_he, nv);
             } else {
-                double tmin = 0.0;
+                const double box_span = std::max(box.xmax - box.xmin, box.ymax - box.ymin);
+                const double box_mag =
+                    std::max({1.0, box_span, std::fabs(box.xmin), std::fabs(box.xmax),
+                              std::fabs(box.ymin), std::fabs(box.ymax)});
+                const double po_mag = std::max(std::fabs(po.x), std::fabs(po.y));
+                geo::Point2 line_o = po;
+                geo::Point2 line_d = dir;
+                if (po_mag > 1e4 * box_mag) {
+                    const dcel::FaceId fl_id =
+                        diagram.half_edges()[static_cast<std::size_t>(ray_he)].incident_face;
+                    const dcel::FaceId fr_id =
+                        diagram.half_edges()[static_cast<std::size_t>(diagram.twin(ray_he))]
+                            .incident_face;
+                    if (fl_id >= 0 && fr_id >= 0) {
+                        const int si_l = faces[static_cast<std::size_t>(fl_id)].site_index;
+                        const int si_r = faces[static_cast<std::size_t>(fr_id)].site_index;
+                        const geo::Point2& fl = unique_sites[static_cast<std::size_t>(si_l)];
+                        const geo::Point2& fr = unique_sites[static_cast<std::size_t>(si_r)];
+                        geo::Point2 bdir{0.0, 0.0};
+                        if (normalize_dir({fl.y - fr.y, fr.x - fl.x}, bdir)) {
+                            line_o = geo::Point2{0.5 * (fl.x + fr.x), 0.5 * (fl.y + fr.y)};
+                            line_d = bdir;
+                        }
+                    }
+                }
+                double tmin = -std::numeric_limits<double>::infinity();
                 double tmax = std::numeric_limits<double>::infinity();
-                if (!line_box_slab(po, dir, box, tmin, tmax) || tmin >= tmax) {
+                if (po_mag > 1e4 * box_mag) {
+                    const double t_po = (po.x - line_o.x) * line_d.x + (po.y - line_o.y) * line_d.y;
+                    const double same_dir = dir.x * line_d.x + dir.y * line_d.y;
+                    if (same_dir >= 0.0) {
+                        tmin = t_po;
+                    } else {
+                        tmax = t_po;
+                    }
+                } else {
+                    tmin = 0.0;
+                }
+                if (!line_box_slab(line_o, line_d, box, tmin, tmax) || tmin >= tmax) {
                     diagram.remove_edge(ray_he);
                     continue;
                 }
                 const geo::Point2 p0 =
-                    clamp_to_box({po.x + tmin * dir.x, po.y + tmin * dir.y}, box);
+                    clamp_to_box({line_o.x + tmin * line_d.x, line_o.y + tmin * line_d.y}, box);
                 const geo::Point2 p1 =
-                    clamp_to_box({po.x + tmax * dir.x, po.y + tmax * dir.y}, box);
+                    clamp_to_box({line_o.x + tmax * line_d.x, line_o.y + tmax * line_d.y}, box);
                 if (same_point(p0, p1, tol) || on_same_boundary_side(p0, p1, box, tol)) {
                     diagram.remove_edge(ray_he);
                     continue;

@@ -37,6 +37,7 @@ add_library(fortune
     src/fortune/breakpoint.cpp
     src/fortune/event_queue.cpp
     src/fortune/beachline.cpp
+    src/fortune/legalize.cpp
     src/fortune/fortune.cpp
     src/fortune/clip.cpp
 )

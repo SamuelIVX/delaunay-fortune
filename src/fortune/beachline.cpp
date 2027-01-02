@@ -225,25 +225,25 @@ ArcId BeachLine::locate_arc_above(const geo::Point2& site, double sweep_y) const
     while (cur != -1) {
         const Node& n = nodes_[static_cast<std::size_t>(cur)];
         const auto& fc = sites_[static_cast<std::size_t>(n.data.site_index)];
-        double xl = -std::numeric_limits<double>::infinity();
-        double xr = std::numeric_limits<double>::infinity();
         if (n.prev != -1) {
             const auto& fl = sites_[static_cast<std::size_t>(
                 nodes_[static_cast<std::size_t>(n.prev)].data.site_index)];
-            xl = breakpoint::x_of(fl, fc, sweep_y);
+            const double xl = breakpoint::x_of(fl, fc, sweep_y);
+            if (site.x < xl && n.lchild != -1) {
+                cur = n.lchild;
+                continue;
+            }
         }
         if (n.next != -1) {
             const auto& fr = sites_[static_cast<std::size_t>(
                 nodes_[static_cast<std::size_t>(n.next)].data.site_index)];
-            xr = breakpoint::x_of(fc, fr, sweep_y);
+            const double xr = breakpoint::x_of(fc, fr, sweep_y);
+            if (site.x > xr && n.rchild != -1) {
+                cur = n.rchild;
+                continue;
+            }
         }
-        if (site.x < xl && n.lchild != -1) {
-            cur = n.lchild;
-        } else if (site.x > xr && n.rchild != -1) {
-            cur = n.rchild;
-        } else {
-            return cur;
-        }
+        return cur;
     }
     return tail_;
 }

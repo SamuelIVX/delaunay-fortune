@@ -9,6 +9,12 @@
 
 namespace dcel {
 
+void Dcel::set_vertex_pos(VertexId v, const geo::Point2& p) {
+    if (v >= 0 && v < static_cast<VertexId>(vertices_.size())) {
+        vertices_[static_cast<std::size_t>(v)].pos = p;
+    }
+}
+
 void Dcel::reserve(std::size_t n_vertices, std::size_t n_half_edges, std::size_t n_faces) {
     vertices_.reserve(n_vertices);
     half_edges_.reserve(n_half_edges);
