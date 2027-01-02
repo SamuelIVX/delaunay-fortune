@@ -356,19 +356,27 @@ void reconcile_cocircular_diagonals(dcel::Dcel& diagram, const std::vector<geo::
     }
 }
 
-// Repair rare 1-ULP y_bot tie-break inversions on near-cocircular perturbed inputs:
-// when a short active Voronoi edge separates two triangles whose exact geo::incircle test is
-// strictly positive, flip it to the Delaunay diagonal by welding its endpoints and emitting a
-// zero-length canonical dual marker.
+// Global exact Lawson-flip legalization over the dual triangulation graph.
+// Unlike short-edge-only repair, this handles long edges from near-collinear/1-ULP ties and
+// cascading flips inside n=100 near-cocircular rings without degree-merging ambiguity.
 void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>& sites,
                             const std::vector<dcel::FaceId>& site_faces) {
     const auto& verts = diagram.vertices();
-    const auto& hedges = diagram.half_edges();
     const auto& faces = diagram.faces();
-    const dcel::HalfEdgeId n_he = static_cast<dcel::HalfEdgeId>(hedges.size());
+    const dcel::HalfEdgeId init_he = static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
+    const dcel::FaceId n_faces = static_cast<dcel::FaceId>(faces.size());
+    const std::size_t n_sites = sites.size();
 
-    std::vector<dcel::HalfEdgeId> worklist;
-    for (dcel::HalfEdgeId h = 0; h < n_he; ++h) {
+    using Edge = std::pair<int, int>;
+    auto norm_edge = [](int a, int b) -> Edge { return a < b ? Edge{a, b} : Edge{b, a}; };
+
+    // Collect active dual edges and map each canonical pair -> active half-edge IDs.
+    std::map<Edge, std::vector<dcel::HalfEdgeId>> edges_by_pair;
+    std::vector<std::vector<int>> adj(n_sites);
+    std::set<Edge> dual;
+    std::vector<Edge> worklist;
+
+    for (dcel::HalfEdgeId h = 0; h < init_he; ++h) {
         if (!diagram.is_active(h)) {
             continue;
         }
@@ -376,101 +384,214 @@ void repair_near_tied_edges(dcel::Dcel& diagram, const std::vector<geo::Point2>&
         if (t < 0 || h > t) {
             continue;
         }
-        const dcel::VertexId u = diagram.origin(h);
-        const dcel::VertexId v = diagram.target(h);
-        if (u < 0 || v < 0 || u == v) {
-            continue;
-        }
-        const auto& pu = verts[static_cast<std::size_t>(u)].pos;
-        const auto& pv = verts[static_cast<std::size_t>(v)].pos;
-        const double scale =
-            1.0 + std::max({std::fabs(pu.x), std::fabs(pu.y), std::fabs(pv.x), std::fabs(pv.y)});
-        if (std::hypot(pu.x - pv.x, pu.y - pv.y) <= 1e-10 * scale) {
-            worklist.push_back(h);
-        }
-    }
-    if (worklist.empty()) {
-        return;
-    }
-
-    auto collect_other_site = [&](dcel::VertexId vid, int s1, int s2) -> int {
-        for (dcel::HalfEdgeId h = 0; h < static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
-             ++h) {
-            if (!diagram.is_active(h) || diagram.origin(h) != vid) {
-                continue;
-            }
-            const dcel::FaceId f = diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
-            if (f < 0 || f >= static_cast<dcel::FaceId>(faces.size())) {
-                continue;
-            }
-            const int si = faces[static_cast<std::size_t>(f)].site_index;
-            if (si >= 0 && si != s1 && si != s2) {
-                return si;
-            }
-        }
-        return -1;
-    };
-
-    int flips = 0;
-    const int max_flips = static_cast<int>(worklist.size()) * 8 + 16;
-    for (std::size_t wi = 0; wi < worklist.size() && flips < max_flips; ++wi) {
-        const dcel::HalfEdgeId h = worklist[wi];
-        if (!diagram.is_active(h)) {
-            continue;
-        }
-        const dcel::HalfEdgeId t = diagram.twin(h);
-        const dcel::VertexId u = diagram.origin(h);
-        const dcel::VertexId v = diagram.target(h);
-        if (u < 0 || v < 0 || u == v) {
-            continue;
-        }
         const dcel::FaceId f1 = diagram.half_edges()[static_cast<std::size_t>(h)].incident_face;
         const dcel::FaceId f2 = diagram.half_edges()[static_cast<std::size_t>(t)].incident_face;
-        if (f1 < 0 || f2 < 0) {
+        if (f1 < 0 || f2 < 0 || f1 >= n_faces || f2 >= n_faces) {
             continue;
         }
-        int s1 = faces[static_cast<std::size_t>(f1)].site_index;
-        int s2 = faces[static_cast<std::size_t>(f2)].site_index;
+        const int s1 = faces[static_cast<std::size_t>(f1)].site_index;
+        const int s2 = faces[static_cast<std::size_t>(f2)].site_index;
         if (s1 < 0 || s2 < 0 || s1 == s2) {
             continue;
         }
+        const Edge e = norm_edge(s1, s2);
+        edges_by_pair[e].push_back(h);
+        if (dual.insert(e).second) {
+            adj[static_cast<std::size_t>(e.first)].push_back(e.second);
+            adj[static_cast<std::size_t>(e.second)].push_back(e.first);
+            worklist.push_back(e);
+        }
+    }
+    if (dual.empty()) {
+        return;
+    }
 
-        const int s3 = collect_other_site(u, s1, s2);
-        const int s4 = collect_other_site(v, s1, s2);
-        if (s3 < 0 || s4 < 0 || s3 == s4) {
-            continue;
-        }
+    auto remove_adj = [&](int u, int v) {
+        auto& vec = adj[static_cast<std::size_t>(u)];
+        vec.erase(std::remove(vec.begin(), vec.end(), v), vec.end());
+    };
 
-        const auto& p1 = sites[static_cast<std::size_t>(s1)];
-        const auto& p2 = sites[static_cast<std::size_t>(s2)];
-        const auto& p3 = sites[static_cast<std::size_t>(s3)];
-        const auto& p4 = sites[static_cast<std::size_t>(s4)];
-        const geo::Sign o = geo::orient2d(p1, p3, p2);
-        if (o == geo::Sign::Zero) {
-            continue;
-        }
-        geo::Sign inc = geo::Sign::Zero;
-        if (o == geo::Sign::Negative) {
-            std::swap(s1, s2);
-            inc = geo::incircle(p2, p3, p1, p4);
-        } else {
-            inc = geo::incircle(p1, p3, p2, p4);
-        }
-        if (inc != geo::Sign::Positive) {
-            continue;
-        }
-
-        // Flip non-Delaunay edge (s1, s2) -> canonical zero-length marker (s3, s4) at u.
-        diagram.remove_edge(h);
-        for (dcel::HalfEdgeId k = 0; k < static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
-             ++k) {
-            if (diagram.is_active(k) && diagram.origin(k) == v) {
-                diagram.set_origin(k, u);
+    // Find the unique opposite vertex forming an empty triangle on the requested side of (a -> b).
+    auto find_opposite = [&](int a, int b, geo::Sign want_side) -> int {
+        std::vector<int> cands;
+        const bool use_a =
+            adj[static_cast<std::size_t>(a)].size() <= adj[static_cast<std::size_t>(b)].size();
+        const auto& scan = adj[static_cast<std::size_t>(use_a ? a : b)];
+        const int other = use_a ? b : a;
+        for (int x : scan) {
+            if (x == other) {
+                continue;
+            }
+            if (dual.count(norm_edge(other, x)) == 0) {
+                continue;
+            }
+            const geo::Sign s = geo::orient2d(sites[static_cast<std::size_t>(a)],
+                                              sites[static_cast<std::size_t>(b)],
+                                              sites[static_cast<std::size_t>(x)]);
+            if (s == want_side) {
+                cands.push_back(x);
             }
         }
-        diagram.make_edge(u, u, site_faces[static_cast<std::size_t>(s3)],
-                          site_faces[static_cast<std::size_t>(s4)]);
+        if (cands.empty()) {
+            return -1;
+        }
+        if (cands.size() == 1) {
+            return cands[0];
+        }
+        // Multiple common neighbors on the same side: choose the innermost one (none strictly
+        // inside triangle (a, b, best)).
+        int best = cands[0];
+        const auto& pa = sites[static_cast<std::size_t>(a)];
+        const auto& pb = sites[static_cast<std::size_t>(b)];
+        for (std::size_t i = 1; i < cands.size(); ++i) {
+            const int x = cands[i];
+            const auto& px = sites[static_cast<std::size_t>(x)];
+            const auto& pbest = sites[static_cast<std::size_t>(best)];
+            // orient2d(pa, pb, px) == want_side already holds for all candidates; check the two
+            // remaining edges of triangle (pa, pb, pbest) with matching winding.
+            const geo::Sign o1 = geo::orient2d(pb, pbest, px);
+            const geo::Sign o2 = geo::orient2d(pbest, pa, px);
+            if (o1 == want_side && o2 == want_side) {
+                best = x;
+            }
+        }
+        return best;
+    };
+
+    const std::set<Edge> orig_dual = dual;
+    const std::size_t max_flips = dual.size() * 16 + 64;
+    std::size_t flips = 0;
+
+    for (std::size_t wi = 0; wi < worklist.size() && flips < max_flips; ++wi) {
+        const Edge e = worklist[wi];
+        if (dual.count(e) == 0) {
+            continue;
+        }
+        const int a = e.first;
+        const int b = e.second;
+        const int c = find_opposite(a, b, geo::Sign::Positive);
+        const int d = find_opposite(a, b, geo::Sign::Negative);
+        if (c < 0 || d < 0 || c == d) {
+            continue;
+        }
+        // Require strictly convex quad (a, d, b, c) in CCW order.
+        const auto& pa = sites[static_cast<std::size_t>(a)];
+        const auto& pb = sites[static_cast<std::size_t>(b)];
+        const auto& pc = sites[static_cast<std::size_t>(c)];
+        const auto& pd = sites[static_cast<std::size_t>(d)];
+        if (geo::orient2d(pd, pc, pa) != geo::Sign::Positive ||
+            geo::orient2d(pd, pc, pb) != geo::Sign::Negative) {
+            continue;
+        }
+        if (geo::incircle(pa, pd, pb, pc) != geo::Sign::Positive) {
+            continue;
+        }
+        const Edge ne = norm_edge(c, d);
+        if (dual.count(ne) > 0) {
+            continue;
+        }
+
+        // Flip (a, b) -> (c, d) in the dual graph and re-queue the 4 quad boundary edges.
+        dual.erase(e);
+        remove_adj(a, b);
+        remove_adj(b, a);
+        dual.insert(ne);
+        adj[static_cast<std::size_t>(c)].push_back(d);
+        adj[static_cast<std::size_t>(d)].push_back(c);
+
+        worklist.push_back(norm_edge(a, d));
+        worklist.push_back(norm_edge(d, b));
+        worklist.push_back(norm_edge(b, c));
+        worklist.push_back(norm_edge(c, a));
         ++flips;
+    }
+
+    if (flips == 0) {
+        return;
+    }
+
+    // Apply net edge removals to the DCEL, welding finite endpoints of removed edges so
+    // surrounding Voronoi face cycles remain closed, and pick an interior anchor vertex.
+    std::vector<dcel::VertexId> uf(verts.size());
+    for (std::size_t i = 0; i < uf.size(); ++i) {
+        uf[i] = static_cast<dcel::VertexId>(i);
+    }
+    auto uf_find = [&](dcel::VertexId x) {
+        while (x >= 0 && uf[static_cast<std::size_t>(x)] != x) {
+            uf[static_cast<std::size_t>(x)] =
+                uf[static_cast<std::size_t>(uf[static_cast<std::size_t>(x)])];
+            x = uf[static_cast<std::size_t>(x)];
+        }
+        return x;
+    };
+    auto uf_union = [&](dcel::VertexId a, dcel::VertexId b) {
+        a = uf_find(a);
+        b = uf_find(b);
+        if (a == b || a < 0 || b < 0) {
+            return;
+        }
+        if (a < b) {
+            uf[static_cast<std::size_t>(b)] = a;
+        } else {
+            uf[static_cast<std::size_t>(a)] = b;
+        }
+    };
+
+    bool any_welded = false;
+    dcel::VertexId anchor = verts.empty() ? -1 : 0;
+    for (const Edge& e : orig_dual) {
+        if (dual.count(e) > 0) {
+            continue;
+        }
+        const auto it = edges_by_pair.find(e);
+        if (it == edges_by_pair.end()) {
+            continue;
+        }
+        for (dcel::HalfEdgeId h : it->second) {
+            if (!diagram.is_active(h)) {
+                continue;
+            }
+            const dcel::VertexId u = diagram.origin(h);
+            const dcel::VertexId v = diagram.target(h);
+            if (u >= 0 && v >= 0 && u != v) {
+                uf_union(u, v);
+                any_welded = true;
+            }
+            if (u >= 0) {
+                anchor = u;
+            } else if (v >= 0) {
+                anchor = v;
+            }
+            diagram.remove_edge(h);
+        }
+    }
+    if (any_welded) {
+        const dcel::HalfEdgeId cur_he = static_cast<dcel::HalfEdgeId>(diagram.half_edges().size());
+        for (dcel::HalfEdgeId h = 0; h < cur_he; ++h) {
+            if (!diagram.is_active(h)) {
+                continue;
+            }
+            const dcel::VertexId o = diagram.origin(h);
+            if (o >= 0) {
+                const dcel::VertexId ro = uf_find(o);
+                if (ro != o) {
+                    diagram.set_origin(h, ro);
+                }
+            }
+        }
+        if (anchor >= 0) {
+            anchor = uf_find(anchor);
+        }
+    }
+    if (anchor == -1) {
+        return;
+    }
+    for (const Edge& e : dual) {
+        if (orig_dual.count(e) > 0) {
+            continue;
+        }
+        diagram.make_edge(anchor, anchor, site_faces[static_cast<std::size_t>(e.first)],
+                          site_faces[static_cast<std::size_t>(e.second)]);
     }
 }
 
