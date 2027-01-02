@@ -84,6 +84,10 @@ target_link_libraries(fortune_degeneracy_test PRIVATE fortune dcel oracle)
 target_include_directories(fortune_degeneracy_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
 add_test(NAME fortune_degeneracy_test COMMAND fortune_degeneracy_test)
 
+add_executable(fortune_epsilon_test test/fortune_epsilon_test.cpp)
+target_link_libraries(fortune_epsilon_test PRIVATE fortune dcel oracle)
+add_test(NAME fortune_epsilon_test COMMAND fortune_epsilon_test)
+
 add_executable(differential_test test/differential_test.cpp)
 target_link_libraries(differential_test PRIVATE fortune dcel oracle)
 target_include_directories(differential_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/test")
