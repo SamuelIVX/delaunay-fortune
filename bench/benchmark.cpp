@@ -25,8 +25,8 @@ std::vector<geo::Point2> make_dist(const std::string& dist, int n, std::mt19937_
     if (dist == "clustered") {
         std::uniform_int_distribution<int> c(0, 3);
         std::normal_distribution<double> s(0.0, 2.0);
-        const geo::Point2 centers[4] = {{-500.0, -500.0}, {500.0, -500.0},
-                                        {-500.0, 500.0}, {500.0, 500.0}};
+        const geo::Point2 centers[4] = {
+            {-500.0, -500.0}, {500.0, -500.0}, {-500.0, 500.0}, {500.0, 500.0}};
         for (int i = 0; i < n; ++i) {
             const auto& ct = centers[c(rng)];
             pts.push_back({ct.x + s(rng), ct.y + s(rng)});
