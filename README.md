@@ -10,10 +10,10 @@ A from-scratch **C++17** implementation of **Fortune's `O(n log n)` sweepline al
 
 | Check | Result |
 |---|---|
-| Differential fuzzing (5 generators, seed `20270808`) | **5,000,000** `Status::Ok` runs · **0** overflows · **0** mismatches |
+| Differential fuzzing (5 generators, `n ∈ [5, 28]`, seed `20270808`) | **5,000,000** `Status::Ok` runs · **0** overflows · **0** mismatches |
 | Degeneracy survival matrix | **10 / 10** categories pass |
-| Fortune growth fit (`n ≥ 1,000`) | Slope **0.93–0.97** (`consistent` with `O(n log n)`) |
-| Oracle growth fit (clustered, `n ≥ 1,000`) | Slope **1.90** (`consistent` with `O(n²)`) |
+| Fortune growth fit (random, `n = 1k → 10k`) | Slope **0.93–0.97** (`consistent` with `O(n log n)`) |
+| Oracle growth fit (clustered, `n = 1k → 10k`) | Slope **1.90** (`consistent` with `O(n²)`) |
 | Robust vs `fast_only` cancellation demo | `fast_wrong: true` · `robust_ok: true` |
 
 ---
@@ -24,7 +24,7 @@ Naive floating-point implementations of Fortune's algorithm usually pass random-
 
 This repo tackles that directly with two design rules:
 
-1. **Exact predicate signs (no epsilon hacks):** `orient2d` and `incircle` escalate from fast `double` (Stage A) → Shewchuk floating-point expansions (Stage B) → arbitrary-precision base-`2^32` dyadic fallback (Stage C). A thread-local `geo::set_fast_only(bool)` toggle lets the evidence harness demonstrate where plain `double` breaks.
+1. **Exact predicate signs (`src/geo/`):** `orient2d` and `incircle` escalate from fast `double` (Stage A) → Shewchuk floating-point expansions (Stage B) → arbitrary-precision base-`2^32` dyadic fallback (Stage C). A thread-local `geo::set_fast_only(bool)` toggle lets the evidence harness demonstrate where plain `double` breaks. (The sweepline driver, vertex welding, and tie repair in `src/fortune/fortune.cpp` currently still use relative tolerances of `1e-12` and `1e-10` — see **Known Limitations** below.)
 2. **An independent reference oracle:** A simpler `O(n²)` Bowyer–Watson triangulator was built first (`src/oracle/`). Fortune's dual is checked edge-for-edge against the oracle on random and degenerate inputs, both before and after bounding-box clipping.
 
 > **Why Fortune's?** It is deliberately *not* the easiest or fastest route in practice — Bowyer–Watson and randomized-incremental implementations often win on wall-clock speed and simplicity. Fortune's was chosen here for the interesting parts: the parabolic beach line, site/circle event coordination, and floating-point robustness.
@@ -92,7 +92,16 @@ Open the live **[3D viewer](https://samuelivx.github.io/delaunay-fortune/)** (or
 
 - **OC-1 (Predicates):** `geo::orient2d` and `geo::incircle` match an independent test-only `BigRational` reference (`test/exact/exact_reference.hpp`, never linked into `geo`) on 100% of mixed uniform and near-degenerate tests.
 - **OC-2 (Oracle):** `oracle::triangulate` satisfies global empty circumcircles and Euler's formula `V − E + F = 2` on `Status::Ok` inputs.
-- **OC-3 (Differential Equivalence):** For supported `Status::Ok` inputs (`|x|, |y| <= 1e75`, `n >= 3` deduplicated sites), Fortune's dual matches the oracle edge-for-edge both pre-clip and post-clip on `bounding_box(sites, diagram)`. Overflows return `Status::UnsupportedOverflow` / `std::nullopt` and are counted separately.
+- **OC-3 (Differential Equivalence):** Target contract for supported `Status::Ok` inputs (`|x|, |y| <= 1e75`, `n >= 3` deduplicated sites): Fortune's dual matches the oracle edge-for-edge both pre-clip and post-clip on `bounding_box(sites, diagram)`. Overflows return `Status::UnsupportedOverflow` / `std::nullopt` and are counted separately. **Note:** independent ε-scale auditing identified edge cases where OC-3 currently fails (see below).
+
+## Known Limitations (Tracked)
+
+An independent code audit against `83ac35f` confirmed `OC-1` (exact predicates, 100K/0 mismatches) and `OC-2` (oracle validity), and surfaced four concrete gaps being addressed next:
+
+1. **ε-scale degeneracies (`OC-3` gap):** 1-ULP `y`-ties, `1e-14`/`1e-15` near-cocircular jitter, and `1e15`-shifted inputs can mismatch the oracle because `locate_arc_above` / `y_bot` ordering use floating-point tolerances and `repair_near_tied_edges` only inspects short edges (`<= 1e-10` relative).
+2. **Quadratic vertex welding on shared-`x` inputs:** `reconcile_cocircular_diagonals` sorts by `x` only, so two-column point sets with all Voronoi vertices on one vertical line degrade to `O(V²)`. On random inputs it remains near-linear.
+3. **5M fuzz campaign scope:** all 5 generators sample `n ∈ [5, 28]` with `>= 1e-9` jitter; the growth fit spans one decade (`n = 1k → 10k`).
+4. **3D viewer provenance:** the embedded default scene and `render_main --json` cells come from C++, while **Generate new** runs a lightweight JS Bowyer–Watson preview helper and `render_main --json` exports `delaunay` triangles from the oracle.
 
 ---
 
