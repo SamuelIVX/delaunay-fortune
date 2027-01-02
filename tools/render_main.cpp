@@ -2,6 +2,8 @@
  * @file render_main.cpp
  * @brief CLI tool rendering a sites file to deterministic SVG (Spec 07 R6 / FM1).
  */
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -13,10 +15,12 @@
 #include <string>
 #include <vector>
 
+#include "dcel/to_triangulation.hpp"
 #include "fortune/clip.hpp"
 #include "fortune/fortune.hpp"
 #include "geo/degeneracy.hpp"
 #include "geo/point.hpp"
+#include "geo/predicates.hpp"
 #include "oracle/bowyer_watson.hpp"
 #include "viz/render.hpp"
 
@@ -65,22 +69,99 @@ bool parse_sites_file(const std::string& path, std::vector<geo::Point2>& out, st
     return true;
 }
 
-std::string serialize_json(const dcel::Dcel& diagram, const oracle::Triangulation& tri,
+std::vector<std::array<int, 3>> extract_fortune_triangles(const dcel::Dcel& diagram,
+                                                          const std::vector<geo::Point2>& sites) {
+    const oracle::EdgeSet edges = dcel::to_triangulation::dual_edges(diagram);
+    const std::size_t n = sites.size();
+    std::vector<std::vector<int>> adj(n);
+    for (const auto& [a, b] : edges) {
+        if (a >= 0 && b >= 0 && static_cast<std::size_t>(a) < n &&
+            static_cast<std::size_t>(b) < n && a != b) {
+            adj[static_cast<std::size_t>(a)].push_back(b);
+            adj[static_cast<std::size_t>(b)].push_back(a);
+        }
+    }
+    for (auto& nbrs : adj) {
+        std::sort(nbrs.begin(), nbrs.end());
+    }
+
+    std::vector<std::array<int, 3>> tris;
+    for (const auto& [a, b] : edges) {
+        if (a < 0 || b < 0 || static_cast<std::size_t>(a) >= n ||
+            static_cast<std::size_t>(b) >= n || a >= b) {
+            continue;
+        }
+        const auto& na = adj[static_cast<std::size_t>(a)];
+        const auto& nb = adj[static_cast<std::size_t>(b)];
+        std::size_t ia = 0;
+        std::size_t ib = 0;
+        while (ia < na.size() && ib < nb.size()) {
+            if (na[ia] < nb[ib]) {
+                ++ia;
+            } else if (nb[ib] < na[ia]) {
+                ++ib;
+            } else {
+                const int c = na[ia];
+                ++ia;
+                ++ib;
+                if (c <= b) {
+                    continue;
+                }
+                const auto& pa = sites[static_cast<std::size_t>(a)];
+                const auto& pb = sites[static_cast<std::size_t>(b)];
+                const auto& pc = sites[static_cast<std::size_t>(c)];
+                const geo::Sign o = geo::orient2d(pa, pb, pc);
+                if (o == geo::Sign::Zero) {
+                    continue;
+                }
+                // Skip non-empty triangles (e.g. outer face containing a nested vertex).
+                bool contains_other = false;
+                for (int k : na) {
+                    if (k == b || k == c) {
+                        continue;
+                    }
+                    const auto& pk = sites[static_cast<std::size_t>(k)];
+                    const geo::Sign o1 = geo::orient2d(pa, pb, pk);
+                    const geo::Sign o2 = geo::orient2d(pb, pc, pk);
+                    const geo::Sign o3 = geo::orient2d(pc, pa, pk);
+                    if (o1 == o && o2 == o && o3 == o) {
+                        contains_other = true;
+                        break;
+                    }
+                }
+                if (contains_other) {
+                    continue;
+                }
+                if (o == geo::Sign::Positive) {
+                    tris.push_back({a, b, c});
+                } else {
+                    tris.push_back({a, c, b});
+                }
+            }
+        }
+    }
+    return tris;
+}
+
+std::string serialize_json(const dcel::Dcel& diagram, const std::vector<geo::Point2>& sites,
+                           const std::vector<std::array<int, 3>>& tris,
                            const fortune::clip::Box& box) {
     std::ostringstream out;
     out.imbue(std::locale::classic());
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
 
     out << "{\n";
+    out << "  \"schema_version\": 1,\n";
+    out << "  \"provenance\": \"fortune-dual\",\n";
     out << "  \"box\": {\"xmin\": " << box.xmin << ", \"ymin\": " << box.ymin
         << ", \"xmax\": " << box.xmax << ", \"ymax\": " << box.ymax << "},\n";
 
     out << "  \"sites\": [";
-    for (std::size_t i = 0; i < tri.sites.size(); ++i) {
+    for (std::size_t i = 0; i < sites.size(); ++i) {
         if (i > 0) {
             out << ", ";
         }
-        out << "[" << tri.sites[i].x << ", " << tri.sites[i].y << "]";
+        out << "[" << sites[i].x << ", " << sites[i].y << "]";
     }
     out << "],\n";
 
@@ -122,12 +203,11 @@ std::string serialize_json(const dcel::Dcel& diagram, const oracle::Triangulatio
     out << "\n  ],\n";
 
     out << "  \"delaunay\": [";
-    for (std::size_t i = 0; i < tri.tris.size(); ++i) {
+    for (std::size_t i = 0; i < tris.size(); ++i) {
         if (i > 0) {
             out << ", ";
         }
-        const auto& t = tri.tris[i];
-        out << "[" << t.a << ", " << t.b << ", " << t.c << "]";
+        out << "[" << tris[i][0] << ", " << tris[i][1] << ", " << tris[i][2] << "]";
     }
     out << "],\n";
 
@@ -209,12 +289,10 @@ int main(int argc, char** argv) {
 
     std::string payload;
     if (json_out) {
-        const oracle::BuildResult ores = oracle::triangulate(sites);
-        if (ores.status == oracle::BuildResult::Status::UnsupportedOverflow) {
-            std::cerr << "error: Delaunay oracle overflowed finite double\n";
-            return EXIT_FAILURE;
-        }
-        payload = serialize_json(fres.diagram, ores.tri, clip_box);
+        int dups = 0;
+        const std::vector<geo::Point2> unique_sites = geo::degeneracy::dedup(sites, dups);
+        const auto fortune_tris = extract_fortune_triangles(fres.diagram, unique_sites);
+        payload = serialize_json(fres.diagram, unique_sites, fortune_tris, clip_box);
     } else if (overlay) {
         const oracle::BuildResult ores = oracle::triangulate(sites);
         if (ores.status == oracle::BuildResult::Status::UnsupportedOverflow) {

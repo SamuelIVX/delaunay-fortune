@@ -384,10 +384,12 @@
           </select>
           <button id="btn-generate" type="button" class="btn primary">Generate new</button>
         </div>
+        <p class="note">JS preview helper — not the C++ exact-predicate Fortune engine.</p>
         <label class="file-label">
           Load JSON from render_main
           <input id="file-input" type="file" accept=".json,application/json" />
         </label>
+        <p class="note" id="json-error" role="alert" style="color:#c94a4a;font-weight:500" hidden></p>
       </div>
 
       <div class="meta-bar" id="math-meta">42 sites · 74 tris · V−E+F=2</div>
@@ -405,6 +407,8 @@
     import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
     const DEFAULT_DATA = {
+      "schema_version": 1,
+      "provenance": "fortune-dual",
       "box": {"xmin": -269.1816093, "ymin": -108.6603843, "xmax": 127.0126834, "ymax": 655.1906447},
       "sites": [[-31.333, -2.876], [-38.915, -14.201], [-7.513, 32.348], [-25.32, -25.595], [7.627, -17.865], [14.942, -33.87], [12.818, -15.827], [-19.624, 20.104], [34.893, 28.594], [-5.977, -21.721], [18.726, -12.993], [-12.31, -22.442], [-3.691, -26.879], [23.309, -10.09], [18.936, -14.786], [27.405, 21.567], [30.557, 28.83], [-35.053, -1.933], [2.012, -18.121], [39.797, -6.845], [5.441, 20.748], [-18.172, -34.217], [24.24, 8.98], [19.798, 0.223], [-34.54, -21.613], [-37.176, -15.763], [10.419, 0.559], [-32.793, -37.742], [10.155, 8.802], [-13.043, -38.888], [-37.731, 10.256], [10.774, 1.053], [0.118, 25.741], [-2.998, 25.9], [-9.568, -25.155], [-1.799, -20.774], [-37.972, 16.017], [-19.212, 11.14], [7.047, -27.798], [-11.084, 12.847], [-21.53, 22.736], [-15.022, -5.713]],
       "cells": [
@@ -981,7 +985,9 @@
       return Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
     }
     function isValidDataset(d) {
-      if (!d || !Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) return false;
+      if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+      if (d.schema_version !== undefined && d.schema_version !== 1) return false;
+      if (!Array.isArray(d.sites) || !Array.isArray(d.cells) || !Array.isArray(d.delaunay)) return false;
       if (d.sites.length === 0 || !d.sites.every(isFinitePoint)) return false;
       const n = d.sites.length;
       const ok = i => Number.isInteger(i) && i >= 0 && i < n;
@@ -1083,7 +1089,15 @@
 
     const rngCount = document.getElementById('rng-count');
     rngCount.oninput = () => { document.getElementById('val-count').textContent = rngCount.value; };
+    const MAX_JSON_BYTES = 5 * 1024 * 1024;
+    const jsonError = document.getElementById('json-error');
+    function showJsonError(msg) {
+      jsonError.textContent = msg;
+      jsonError.hidden = !msg;
+    }
+
     document.getElementById('btn-generate').onclick = () => {
+      showJsonError('');
       const count = parseInt(rngCount.value, 10);
       const pattern = document.getElementById('sel-pattern').value;
       const fresh = buildDiagramJS(generateSites(count, pattern));
@@ -1093,16 +1107,22 @@
     document.getElementById('file-input').onchange = e => {
       const file = e.target.files[0];
       if (!file) return;
+      if (file.size > MAX_JSON_BYTES) {
+        showJsonError('File exceeds 5 MB limit.');
+        e.target.value = '';
+        return;
+      }
       file.text().then(txt => {
         try {
           const parsed = JSON.parse(txt);
           if (!isValidDataset(parsed)) {
-            alert('Invalid dataset shape, non-finite coordinates, or out-of-range indices.');
+            showJsonError('Invalid dataset shape, schema_version, non-finite coordinates, or out-of-range indices.');
             return;
           }
+          showJsonError('');
           loadDataset(parsed, true);
         } catch {
-          alert('Invalid JSON file. Expected output from render_main --json.');
+          showJsonError('Invalid JSON file. Expected output from render_main --json.');
         }
       });
     };
